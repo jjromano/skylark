@@ -134,6 +134,10 @@ struct SettingsView: View {
                             get: { controller.learnFromCorrectionsEnabled },
                             set: { controller.setLearnFromCorrections($0) }
                         ),
+                        shareWithCloudSpeech: Binding(
+                            get: { controller.shareDictionaryWithCloudSpeech },
+                            set: { controller.setShareDictionaryWithCloudSpeech($0) }
+                        ),
                         deepVocabMatching: Binding(
                             get: { controller.deepVocabEnabled },
                             set: { controller.setDeepVocabEnabled($0) }

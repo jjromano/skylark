@@ -1,8 +1,8 @@
 import SkylarkCore
 import SwiftUI
 
-/// The compact "Learned "word" [Undo]" capsule shown just below the HUD pill
-/// for a few seconds after auto-learn adds a dictionary word. Hosted in its
+/// The compact capsule that asks "Add "word" to your dictionary?" after a
+/// correction, then confirms with an Undo. Shown just below the HUD pill. Hosted in its
 /// own `HUDBannerPanelController` panel (not merged into the pill's own
 /// panel) so its window frame always stays snug to just this capsule — no
 /// dead transparent area around it for a stray click to land in and get
@@ -10,6 +10,8 @@ import SwiftUI
 struct LearnedBannerView: View {
     @Bindable var model: HUDModel
     var onUndo: () -> Void
+    var onAccept: () -> Void
+    var onDecline: () -> Void
 
     var body: some View {
         if let banner = model.learnedBanner {
@@ -22,11 +24,22 @@ struct LearnedBannerView: View {
     @ViewBuilder
     private func capsule(for banner: LearnedBanner) -> some View {
         HStack(spacing: 8) {
-            Text(banner.phase == .learned ? "✨ \(banner.learnedText)" : banner.revertedText)
+            Text(banner.phase == .learned ? "✨ \(banner.text)" : banner.text)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.9))
                 .lineLimit(1)
                 .fixedSize()
+
+            if banner.phase == .suggested {
+                Button("Add", action: onAccept)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                Button("No", action: onDecline)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.7))
+            }
 
             if banner.phase == .learned {
                 Button("Undo", action: onUndo)

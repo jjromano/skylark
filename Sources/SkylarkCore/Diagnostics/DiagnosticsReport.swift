@@ -66,6 +66,8 @@ public enum DiagnosticsReport {
         public var pressEnterEnabled: Bool
         public var pauseMediaEnabled: Bool
         public var deepVocabEnabled: Bool
+        public var dictionaryWithCloudSpeech: Bool
+        public var learnFromCorrections: Bool
         /// nil = system default input device.
         public var inputDeviceSelected: Bool
 
@@ -89,6 +91,8 @@ public enum DiagnosticsReport {
             pressEnterEnabled: Bool,
             pauseMediaEnabled: Bool,
             deepVocabEnabled: Bool,
+            dictionaryWithCloudSpeech: Bool = true,
+            learnFromCorrections: Bool = true,
             inputDeviceSelected: Bool
         ) {
             self.sttEngine = sttEngine
@@ -110,6 +114,8 @@ public enum DiagnosticsReport {
             self.pressEnterEnabled = pressEnterEnabled
             self.pauseMediaEnabled = pauseMediaEnabled
             self.deepVocabEnabled = deepVocabEnabled
+            self.dictionaryWithCloudSpeech = dictionaryWithCloudSpeech
+            self.learnFromCorrections = learnFromCorrections
             self.inputDeviceSelected = inputDeviceSelected
         }
     }
@@ -200,6 +206,8 @@ public enum DiagnosticsReport {
         lines.append(("Spoken \"press enter\"", onOff(s.pressEnterEnabled)))
         lines.append(("Pause media while dictating", onOff(s.pauseMediaEnabled)))
         lines.append(("Deep vocabulary", onOff(s.deepVocabEnabled)))
+        lines.append(("Dictionary with cloud speech", onOff(s.dictionaryWithCloudSpeech)))
+        lines.append(("Learn from corrections", onOff(s.learnFromCorrections)))
         lines.append(("Input device", s.inputDeviceSelected ? "custom (UID withheld)" : "system default"))
         return section("SETTINGS SNAPSHOT", keyValues: lines)
     }

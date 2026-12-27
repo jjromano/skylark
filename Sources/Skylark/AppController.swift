@@ -228,9 +228,9 @@ final class AppController {
         UserDefaults.standard.set(on, forKey: Self.dictionaryAutoLearnKey)
     }
 
-    /// Learn words from in-place corrections after a dictation (Settings →
-    /// Dictionary). Off by default — watching a field via Accessibility is
-    /// opt-in. `nonisolated` so the orchestrator settle handler can read it off
+    /// Offer to learn words from in-place corrections after a dictation
+    /// (Settings → Dictionary). On by default since 1.3.0, which asks before
+    /// adding anything; an earlier explicit choice is kept. `nonisolated` so the orchestrator settle handler can read it off
     /// the main actor without hopping.
     nonisolated static let learnFromCorrectionsKey = "dictionary.learnFromCorrections"
     /// Stored (not computed) so `@Observable` tracks it (v0.2.2 bug class);
@@ -240,6 +240,32 @@ final class AppController {
     func setLearnFromCorrections(_ on: Bool) {
         learnFromCorrectionsEnabled = on
         UserDefaults.standard.set(on, forKey: Self.learnFromCorrectionsKey)
+    }
+
+    /// Send dictionary spellings with cloud speech requests so names and terms
+    /// are recognized as spoken (Settings → Dictionary, default on). Separate
+    /// from cloud cleanup because these go out before anything is transcribed,
+    /// so they can't be limited to the words that were said.
+    nonisolated static let shareDictionaryWithCloudSpeechKey = "dictionary.shareWithCloudSpeech"
+    private(set) var shareDictionaryWithCloudSpeech: Bool
+
+    func setShareDictionaryWithCloudSpeech(_ on: Bool) {
+        shareDictionaryWithCloudSpeech = on
+        UserDefaults.standard.set(on, forKey: Self.shareDictionaryWithCloudSpeechKey)
+    }
+
+    /// Terms for the next cloud speech request. Reads the setting and the store
+    /// each time so a change applies at once; no terms if either is unavailable.
+    private nonisolated static func cloudVocabulary(
+        from store: DictionaryStore?
+    ) -> @Sendable () async -> [String] {
+        {
+            guard let store,
+                  UserDefaults.standard.object(forKey: shareDictionaryWithCloudSpeechKey) as? Bool ?? true,
+                  let entries = try? await store.entries()
+            else { return [] }
+            return CloudVocabulary.terms(from: entries)
+        }
     }
 
     /// Deep vocabulary matching (Settings → Dictionary, default ON since the
@@ -653,7 +679,8 @@ final class AppController {
         case .cloud(let slug, let label):
             return OpenRouterCloud(
                 client: openRouterClient,
-                entry: ModelRegistryEntry(slug: slug, label: label, providerPin: nil, kind: .stt, sort: 0)
+                entry: ModelRegistryEntry(slug: slug, label: label, providerPin: nil, kind: .stt, sort: 0),
+                vocabulary: Self.cloudVocabulary(from: dictionaryStore)
             )
         }
     }
@@ -777,6 +804,8 @@ final class AppController {
             pressEnterEnabled: pressEnterEnabled,
             pauseMediaEnabled: pauseMediaEnabled,
             deepVocabEnabled: deepVocabEnabled,
+            dictionaryWithCloudSpeech: shareDictionaryWithCloudSpeech,
+            learnFromCorrections: learnFromCorrectionsEnabled,
             inputDeviceSelected: selectedDeviceUID?.isEmpty == false
         )
     }
@@ -916,7 +945,9 @@ final class AppController {
     @ObservationIgnored private lazy var hudPanel = HUDPanelController(model: hud, controller: self)
     /// Learned-word notice, attached below the pill (see `HUDBannerPanelController`).
     @ObservationIgnored private lazy var hudBannerPanel = HUDBannerPanelController(
-        model: hud, pillPanel: hudPanel, onUndo: { [weak self] in self?.hud.undoLearnedBanner() }
+        model: hud, pillPanel: hudPanel, onUndo: { [weak self] in self?.hud.undoLearnedBanner() },
+        onAccept: { [weak self] in self?.hud.acceptSuggestedWords() },
+        onDecline: { [weak self] in self?.hud.declineSuggestedWords() }
     )
     @ObservationIgnored private var onboardingWindow: NSWindow?
     @ObservationIgnored private var settingsWindow: NSWindow?
@@ -957,7 +988,9 @@ final class AppController {
 
         pressEnterEnabled = UserDefaults.standard.bool(forKey: Self.pressEnterKey)
         dictionaryAutoLearn = UserDefaults.standard.bool(forKey: Self.dictionaryAutoLearnKey)
-        learnFromCorrectionsEnabled = UserDefaults.standard.bool(forKey: Self.learnFromCorrectionsKey)
+        learnFromCorrectionsEnabled = UserDefaults.standard.object(forKey: Self.learnFromCorrectionsKey) as? Bool ?? true
+        shareDictionaryWithCloudSpeech =
+            UserDefaults.standard.object(forKey: Self.shareDictionaryWithCloudSpeechKey) as? Bool ?? true
         audioRetentionEnabled = UserDefaults.standard.bool(forKey: Self.historyAudioRetentionKey)
         audioRetentionDays = HistoryStore.audioRetentionDays(
             stored: UserDefaults.standard.integer(forKey: HistoryStore.audioRetentionDefaultsKey)
@@ -1633,25 +1666,12 @@ final class AppController {
             dictionary: dictionaryStore,
             isCommonWord: { checker.isCommonWord($0) },
             learn: { [weak self] entry in
-                // Upsert off the main actor to learn the row id Undo needs.
-                let upserted = try? await self?.dictionaryStore?.upsert(entry)
-                await MainActor.run {
-                    guard let self, let id = upserted?.id else {
-                        self?.showNote("Learned “\(entry.phrase)” from your correction")
-                        return
-                    }
-                    // Attach to the HUD pill when it's actually on screen;
-                    // otherwise (style .hidden, or idle pill toggled off with
-                    // nothing else showing) a banner nobody can see is no
-                    // notice at all — fall back to the plain status note.
-                    if self.hudPanelIsVisible {
-                        self.hud.noteLearned(word: entry.phrase, entryID: id)
-                    } else {
-                        self.showNote("Learned “\(entry.phrase)” from your correction")
-                    }
-                }
+                await MainActor.run { self?.hud.suggestWord(entry) }
             }
         )
+        hud.configureSuggestionAdd { [dictionaryStore] entry in
+            (try? await dictionaryStore.upsert(entry))?.id
+        }
         // Undo needs the store too; deferred here (rather than at HUDModel's
         // construction) because dictionaryStore isn't known until start().
         hud.configureAutoLearnDelete { [weak self] id in
@@ -1667,15 +1687,6 @@ final class AppController {
                 Task { @MainActor in self?.handleCorrectionSettled(token: token, finalText: finalText) }
             }
         }
-    }
-
-    /// Whether the HUD panel is actually on screen right now (used to decide
-    /// between a HUD-attached learned banner and the plain status note).
-    private var hudPanelIsVisible: Bool {
-        HUDMetrics.isVisible(
-            state: hud.state, hovering: hud.isHovering, style: hud.style,
-            showIdlePill: hud.showIdlePill, isPreparing: hud.isPreparing, note: hud.note != nil
-        )
     }
 
     /// An AX insertion settled. If auto-learn is on and the target is watchable
@@ -2175,7 +2186,9 @@ final class AppController {
         }
         let entry = sttModels.first { $0.slug == slug }
             ?? ModelRegistryEntry(slug: slug, label: slug, providerPin: nil, kind: .stt, sort: 0)
-        let cloud = OpenRouterCloud(client: openRouterClient, entry: entry)
+        let cloud = OpenRouterCloud(
+            client: openRouterClient, entry: entry, vocabulary: Self.cloudVocabulary(from: dictionaryStore)
+        )
         let notice: @Sendable (String) -> Void = { [weak self] message in
             Task { @MainActor in self?.showNote(message) }
         }

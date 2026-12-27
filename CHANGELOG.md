@@ -6,6 +6,23 @@ PATCH for fixes/polish. Every release bumps `CFBundleShortVersionString` in
 `Resources/Info.plist` — the version users see in Settings → Account, where
 **Check for Updates** tells them a newer build is on GitHub.
 
+## 1.3.0 - 2026-12-27
+
+- **Your dictionary now helps cloud speech hear names correctly.** The correct
+  spellings are sent with each recording so the model can recognize them, rather
+  than being fixed afterwards. This sends terms you may not have said; turn it
+  off in Settings, Dictionary, "Use your dictionary with cloud speech". If a
+  provider refuses the terms, the recording is retried without them.
+- **MAI Transcribe 2.5.** If you use MAI Transcribe 2, you move to its successor
+  once, at the same price. Version 2 stays in the list if you prefer it.
+- **Skylark offers to learn words you fix.** Correct a misheard word in the app
+  you dictated into and Skylark asks whether to add it, even with the pill
+  hidden. It used to be off by default and added words without asking. It works
+  only where Skylark can read the text field.
+- **Refreshed cloud models.** Added Cohere Transcribe 2, updated Voxtral Mini to
+  3.1, and removed Llama 3.1 8B, which had become slow. A removed model you had
+  already selected keeps working.
+
 ## 1.2.0 - 2026-12-27
 
 - **Cleanup gives up far less often.** The safety check that compares cleaned

@@ -85,7 +85,8 @@ public struct OpenRouterClient: Sendable {
         audio: Data,
         format: String,
         model: String,
-        language: String?
+        language: String?,
+        keyterms: [String] = []
     ) async throws -> TranscriptionResponse {
         var request = try makeRequest(path: "/api/v1/audio/transcriptions")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -94,6 +95,11 @@ public struct OpenRouterClient: Sendable {
         var body: [String: Any] = ["model": model, "input_audio": inputAudio]
         if let language {
             body["language"] = language
+        }
+        // A model that cannot use these rejects the request with a 400; the
+        // caller decides which models get them.
+        if !keyterms.isEmpty {
+            body["keyterms"] = keyterms
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 

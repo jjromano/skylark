@@ -66,6 +66,7 @@ public final class ModelSelection {
     private enum Key {
         static let cleanupSlug = "modelSelection.cleanupSlug"
         static let sttChoice = "modelSelection.sttChoice"
+        static let movedToMAI25 = "modelSelection.movedToMAITranscribe25"
     }
 
     public var cleanupSlug: String {
@@ -85,7 +86,17 @@ public final class ModelSelection {
         // Assignments in init don't fire `didSet`, so loading defaults here never
         // writes them back.
         self.cleanupSlug = defaults.string(forKey: Key.cleanupSlug) ?? Self.defaultCleanupSlug
-        self.sttChoice = STTChoice(serialized: defaults.string(forKey: Key.sttChoice))
+        var choice = STTChoice(serialized: defaults.string(forKey: Key.sttChoice))
+        // Move an existing MAI Transcribe 2 user to its successor once. Only
+        // once: picking 2 again afterwards is a deliberate choice and sticks.
+        if !defaults.bool(forKey: Key.movedToMAI25) {
+            defaults.set(true, forKey: Key.movedToMAI25)
+            if choice == .cloud(slug: "microsoft/mai-transcribe-2") {
+                choice = .cloud(slug: "microsoft/mai-transcribe-2.5")
+                defaults.set(choice.serialized, forKey: Key.sttChoice)
+            }
+        }
+        self.sttChoice = choice
     }
 
     /// Set the global cleanup slug; upsert an ad-hoc registry entry when the slug

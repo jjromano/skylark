@@ -117,8 +117,16 @@ enum ModelInfo {
     // MARK: Cloud (by registry slug)
 
     static let cloudSTT: [String: Entry] = [
+        "microsoft/mai-transcribe-2.5": Entry(
+            "Microsoft's newest speech model and the successor to MAI Transcribe 2, at the same price ($0.10/hr of audio). Can use your dictionary to recognize names and terms. Served only by Azure. The recommended default.",
+            primary: 5, secondary: 5, costPerMonth: "≈ $0.50/mo"
+        ),
+        "cohere/transcribe-2": Entry(
+            "Cohere's compact transcription model at a budget price (about $0.09/hr of audio). Cannot use your dictionary during recognition.",
+            primary: 4.5, secondary: 4.5, costPerMonth: "≈ $0.45/mo"
+        ),
         "microsoft/mai-transcribe-2": Entry(
-            "Microsoft's September 2026 model and the current accuracy leader — #1 on FLEURS across 60 languages, with automatic language detection. Also the cheapest and the fastest cloud option here ($0.10/hr of audio, 0.34 s median). Served only by Azure, so its speed doesn't drift.",
+            "Microsoft's September 2026 model, #1 on FLEURS across 60 languages when it launched ($0.10/hr of audio, 0.34 s median). Kept in case you prefer it to 2.5. Can use your dictionary.",
             primary: 5, secondary: 5, costPerMonth: "≈ $0.50/mo"
         ),
         "openai/gpt-transcribe": Entry(
@@ -137,20 +145,15 @@ enum ModelInfo {
             "Deepgram's flagship ASR — strong accuracy on real-world speech, very fast batch turnaround ($0.0043/min).",
             primary: 4.5, secondary: 4.5, costPerMonth: "≈ $1.30/mo"
         ),
-        "mistralai/voxtral-mini-transcribe": Entry(
-            "Mistral's dedicated transcription model — accuracy near the leaders at a budget price ($0.003/min).",
-            primary: 4.5, secondary: 4.5, costPerMonth: "≈ $0.90/mo"
+        "mistralai/voxtral-mini-transcribe-3-1": Entry(
+            "Mistral's current compact transcription model ($0.0035/min). Can use your dictionary to recognize names and terms.",
+            primary: 4.5, secondary: 4.5, costPerMonth: "≈ $1.05/mo"
         ),
     ]
 
     static let cloudCleanup: [String: Entry] = [
-        "meta-llama/llama-3.1-8b-instruct": Entry(
-            "Cheapest cleanup: punctuation, capitalization, filler removal. No longer Groq-served, so speed varies by provider.",
-            primary: 3.5, primaryLabel: "Quality", secondary: 3.5, secondaryLabel: "Speed",
-            costPerMonth: "< $0.01/mo"
-        ),
         "openai/gpt-oss-20b": Entry(
-            "Balanced open model on Groq — better phrasing fixes than 8B and still fast. The recommended default.",
+            "Balanced open model on Groq — good phrasing fixes and still fast. The recommended default.",
             primary: 4, primaryLabel: "Quality", secondary: 4.5, secondaryLabel: "Speed",
             costPerMonth: "≈ $0.03/mo"
         ),

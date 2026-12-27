@@ -74,12 +74,18 @@ dictionary line in the prompt at all. This is wired in
 the filter runs **only** when the resolved tier is `.cloud` — local and raw
 tiers get the unfiltered context (nothing leaves the machine there regardless).
 The Dictionary pane (`Sources/Skylark/Settings/DictionaryView.swift:28-32`)
-discloses this: "With cloud cleanup, terms that match what you said are sent
-along; the rest of your dictionary stays on this Mac. Local cleanup never
-sends any of it." Command Mode's selected text (row above) is a separate
+discloses this. Command Mode's selected text (row above) is a separate
 upload with no equivalent per-term filtering — the whole selection travels
 when the bound tier is cloud, which is the nature of that feature (there is
 no "dictionary" to filter, only the highlighted text itself).
+
+**Dictionary terms sent to cloud speech (1.3.0).** Cloud speech requests carry
+up to 200 correct spellings from the dictionary as `keyterms`
+(`CloudVocabulary`), for models that accept them. Nothing has been transcribed
+at that point, so they cannot be narrowed to spoken terms the way cloud cleanup
+is. Listed misspellings are never sent. Settings, Dictionary, "Use your
+dictionary with cloud speech" (on by default) turns it off, and the pane
+discloses it. Local speech engines send nothing.
 
 ## 2. Disk/log writes of audio or transcript content
 

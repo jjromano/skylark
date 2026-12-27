@@ -54,7 +54,7 @@ final class HUDModel {
 
     /// Auto-learn notice ("Learned "word"" + Undo), mirrored from
     /// `bannerController` so SwiftUI observes it like any other stored
-    /// property. Set via `noteLearned`; dismissed via `undoLearnedBanner` or
+    /// property. Set via `suggestWord`; dismissed via `undoLearnedBanner` or
     /// `dismissLearnedBanner`. The state machine (combining, auto-dismiss,
     /// undo) lives in SkylarkCore's `LearnedBannerController` — testable
     /// there without SwiftUI.
@@ -111,9 +111,23 @@ final class HUDModel {
         bannerController.delete = delete
     }
 
-    /// A word was auto-learned; show (or fold into) the banner.
-    func noteLearned(word: String, entryID: Int64) {
-        bannerController.learned(word: word, entryID: entryID)
+    /// Wires the dictionary save an accepted suggestion needs (deferred for the
+    /// same reason as the delete above).
+    func configureSuggestionAdd(_ add: @escaping @Sendable (DictionaryEntry) async -> Int64?) {
+        bannerController.add = add
+    }
+
+    /// A correction was spotted; ask before adding it.
+    func suggestWord(_ entry: DictionaryEntry) {
+        bannerController.suggest(entry)
+    }
+
+    func acceptSuggestedWords() {
+        bannerController.accept()
+    }
+
+    func declineSuggestedWords() {
+        bannerController.decline()
     }
 
     /// Undo tapped on the banner.
@@ -122,8 +136,8 @@ final class HUDModel {
     }
 
     /// Dismiss early — used when a new dictation starts so the banner never
-    /// competes with the listening pill for attention.
+    /// competes with the listening pill for attention. A pending question stays.
     func dismissLearnedBanner() {
-        bannerController.dismiss()
+        bannerController.dictationStarted()
     }
 }

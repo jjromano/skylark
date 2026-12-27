@@ -12,8 +12,20 @@ public struct OpenRouterCloud: Transcriber {
     private let client: OpenRouterClient
     private let entry: ModelRegistryEntry
     private let language: String?
+    private let vocabulary: @Sendable () async -> [String]
+    /// Set once the provider has refused a request because of its terms, so
+    /// later dictations don't pay for a doomed first attempt.
+    private let termsRefused = LockedBox(false)
 
-    public init(client: OpenRouterClient, entry: ModelRegistryEntry, language: String? = "en") {
+    /// - Parameter vocabulary: dictionary terms to bias recognition towards,
+    ///   read per request so edits and the setting apply to the next dictation.
+    public init(
+        client: OpenRouterClient,
+        entry: ModelRegistryEntry,
+        language: String? = "en",
+        vocabulary: @escaping @Sendable () async -> [String] = { [] }
+    ) {
+        self.vocabulary = vocabulary
         self.client = client
         self.entry = entry
         self.language = language
@@ -30,11 +42,26 @@ public struct OpenRouterCloud: Transcriber {
         if FluidAudioParakeet.shouldSkip(clip) { return "" }
 
         let wav = WavEncoder.encode(samples: clip.samples, sampleRate: clip.sampleRate)
+        let terms = CloudVocabulary.isSupported(by: entry.slug) && !termsRefused.value
+            ? await vocabulary() : []
+        do {
+            return try await send(wav, hint: hint, keyterms: terms)
+        } catch OpenRouterError.server(status: 400, _) where !terms.isEmpty {
+            // The dictionary must never cost the user a dictation: retry
+            // without it, and only blame the terms if that succeeds.
+            let text = try await send(wav, hint: hint, keyterms: [])
+            termsRefused.value = true
+            return text
+        }
+    }
+
+    private func send(_ wav: Data, hint: TranscriptionHint, keyterms: [String]) async throws -> String {
         let response = try await client.transcribe(
             audio: wav,
             format: "wav",
             model: entry.slug,
-            language: hint.locale ?? language
+            language: hint.locale ?? language,
+            keyterms: keyterms
         )
         return response.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }

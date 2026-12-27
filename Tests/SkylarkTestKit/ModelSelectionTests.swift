@@ -68,7 +68,7 @@ struct ModelSelectionTests {
         let known = try await registry.all(kind: .cleanup)
         let selection = ModelSelection(defaults: freshDefaults(), registry: registry)
 
-        await selection.setCleanupSlug("meta-llama/llama-3.1-8b-instruct", known: known)
+        await selection.setCleanupSlug("openai/gpt-oss-120b", known: known)
 
         let after = try await registry.all(kind: .cleanup)
         #expect(after.count == known.count)

@@ -26,11 +26,14 @@ final class HUDBannerPanelController {
     private let model: HUDModel
     private let pillPanel: HUDPanelController
 
-    init(model: HUDModel, pillPanel: HUDPanelController, onUndo: @escaping () -> Void) {
+    init(
+        model: HUDModel, pillPanel: HUDPanelController, onUndo: @escaping () -> Void,
+        onAccept: @escaping () -> Void, onDecline: @escaping () -> Void
+    ) {
         self.model = model
         self.pillPanel = pillPanel
 
-        let view = LearnedBannerView(model: model, onUndo: onUndo)
+        let view = LearnedBannerView(model: model, onUndo: onUndo, onAccept: onAccept, onDecline: onDecline)
         hosting = NSHostingController(rootView: view)
         hosting.sizingOptions = [.preferredContentSize]
 
@@ -87,6 +90,9 @@ final class HUDBannerPanelController {
             panel.orderOut(nil)
             return
         }
+        // A pill that is hidden (HUD style Hidden) may never have been placed
+        // on screen, and this banner hangs off its frame.
+        if !pillPanel.window.isVisible { pillPanel.reposition() }
         reposition()
         panel.orderFrontRegardless()
     }

@@ -142,7 +142,7 @@ final class HUDPanelController {
         reposition()
     }
 
-    private func reposition() {
+    func reposition() {
         guard let screen = NSScreen.main else { return }
         let size = panel.frame.size
         let x = screen.frame.midX - size.width / 2

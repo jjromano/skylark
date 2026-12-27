@@ -25,6 +25,10 @@ public struct LearnedBanner: Sendable, Equatable {
     }
 
     public enum Phase: Sendable, Equatable {
+        /// A correction was spotted; nothing is saved until the user agrees.
+        case suggested
+        /// The user agreed but saving failed; shown briefly.
+        case failed
         /// Just learned; Undo is live.
         case learned
         /// Undo was pressed and the entries were removed; a short linger
@@ -34,10 +38,23 @@ public struct LearnedBanner: Sendable, Equatable {
 
     public var entries: [Entry]
     public var phase: Phase
+    /// The corrections on offer while `phase` is `.suggested` or `.failed`.
+    public var suggestions: [DictionaryEntry]
 
-    public init(entries: [Entry], phase: Phase = .learned) {
+    public init(entries: [Entry], phase: Phase = .learned, suggestions: [DictionaryEntry] = []) {
         self.entries = entries
         self.phase = phase
+        self.suggestions = suggestions
+    }
+
+    /// The line to show for the current phase.
+    public var text: String {
+        switch phase {
+        case .suggested: return "Add \(Self.quoted(suggestions.map(\.phrase))) to your dictionary?"
+        case .failed: return "Couldn\u{2019}t add \(Self.quoted(suggestions.map(\.phrase)))"
+        case .learned: return learnedText
+        case .reverted: return revertedText
+        }
     }
 
     /// `Learned "word"`, or combined: `Learned "A", "B"`.
@@ -51,7 +68,11 @@ public struct LearnedBanner: Sendable, Equatable {
     }
 
     private var quotedWords: String {
-        entries.map { "\u{201C}\($0.word)\u{201D}" }.joined(separator: ", ")
+        Self.quoted(entries.map(\.word))
+    }
+
+    private static func quoted(_ words: [String]) -> String {
+        words.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
     }
 }
 
@@ -67,6 +88,9 @@ public struct LearnedBanner: Sendable, Equatable {
 public final class LearnedBannerController {
     public static let autoDismiss = Duration.seconds(5)
     public static let revertedLinger = Duration.milliseconds(1500)
+    /// Longer than `autoDismiss`: this one needs an answer, and it appears
+    /// seconds after the correction, when the user is looking elsewhere.
+    public static let suggestionDismiss = Duration.seconds(12)
 
     /// Current banner, if any. `didSet` fires `onChange` so a UI-layer owner
     /// (e.g. `HUDModel`) can mirror it into its own `@Observable` property.
@@ -85,6 +109,11 @@ public final class LearnedBannerController {
     /// whether persistence is available.
     public var delete: @Sendable (Int64) async -> Bool
 
+    /// Saves an accepted suggestion, returning its row id (nil on failure).
+    public var add: @Sendable (DictionaryEntry) async -> Int64? = { _ in nil }
+
+    /// Words the user said no to; not offered again until the next launch.
+    private var declined: Set<String> = []
     private var task: Task<Void, Never>?
 
     public init(
@@ -93,6 +122,65 @@ public final class LearnedBannerController {
     ) {
         self.clock = clock
         self.delete = delete
+    }
+
+    /// Offer a correction. Nothing is saved unless `accept()` is called;
+    /// ignoring the banner lets it time out and the word may be offered again.
+    public func suggest(_ entry: DictionaryEntry) {
+        guard !declined.contains(entry.phrase.lowercased()) else { return }
+        var offers = banner?.phase == .suggested ? banner?.suggestions ?? [] : []
+        if !offers.contains(where: { $0.phrase.lowercased() == entry.phrase.lowercased() }) {
+            offers.append(entry)
+        }
+        show(LearnedBanner(entries: [], phase: .suggested, suggestions: offers), for: Self.suggestionDismiss)
+    }
+
+    /// Save everything on offer, then confirm with an Undo.
+    public func accept() {
+        guard let current = banner, current.phase == .suggested else { return }
+        task?.cancel()
+        task = Task { [add] in
+            var saved: [LearnedBanner.Entry] = []
+            var failed: [DictionaryEntry] = []
+            for entry in current.suggestions {
+                if let id = await add(entry) {
+                    saved.append(.init(word: entry.phrase, entryID: id))
+                } else {
+                    failed.append(entry)
+                }
+            }
+            // Something newer took the banner while saving; leave it alone.
+            guard !Task.isCancelled else { return }
+            if failed.isEmpty {
+                show(LearnedBanner(entries: saved), for: Self.autoDismiss)
+            } else {
+                show(LearnedBanner(entries: [], phase: .failed, suggestions: failed), for: Self.autoDismiss)
+            }
+        }
+    }
+
+    /// The user said no: hide it and don't offer these words again.
+    public func decline() {
+        guard let current = banner, current.phase == .suggested else { return }
+        declined.formUnion(current.suggestions.map { $0.phrase.lowercased() })
+        dismiss()
+    }
+
+    private func show(_ next: LearnedBanner, for duration: Duration) {
+        task?.cancel()
+        banner = next
+        task = Task { [clock] in
+            guard await clock.sleep(for: duration) else { return }
+            guard !Task.isCancelled else { return }
+            self.banner = nil
+        }
+    }
+
+    /// A new dictation started. Notices give way to the listening pill; an
+    /// unanswered question stays until it is answered or times out.
+    public func dictationStarted() {
+        guard banner?.phase != .suggested else { return }
+        dismiss()
     }
 
     /// A new word was learned. Folds into the current banner if one is still

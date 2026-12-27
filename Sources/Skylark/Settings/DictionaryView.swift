@@ -7,9 +7,12 @@ import SwiftUI
 /// orphan the old row.
 struct DictionaryView: View {
     let store: DictionaryStore
-    /// Opt-in for learning words from in-place corrections (nil hides the toggle,
+    /// Whether to offer words from in-place corrections (nil hides the toggle,
     /// e.g. in previews). Wired to `AppController.learnFromCorrectionsEnabled`.
     var learnFromCorrections: Binding<Bool>? = nil
+    /// Whether cloud speech requests carry the dictionary (nil hides the
+    /// toggle). Wired to `AppController.shareDictionaryWithCloudSpeech`.
+    var shareWithCloudSpeech: Binding<Bool>? = nil
     /// Opt-in for deep vocabulary matching (nil hides the toggle). Wired to
     /// `AppController.deepVocabEnabled`.
     var deepVocabMatching: Binding<Bool>? = nil
@@ -29,7 +32,7 @@ struct DictionaryView: View {
                 // dictionary with every request; now only the terms the current
                 // transcript approximates travel, and the user is told so.
                 Label(
-                    "With cloud cleanup, terms that match what you said are sent along; the rest of your dictionary stays on this Mac. Local cleanup never sends any of it.",
+                    "Cloud cleanup is sent only the terms that match what you said. Cloud speech is sent your dictionary's correct spellings if the option below is on. Local speech and cleanup never send any of it.",
                     systemImage: "lock"
                 )
                 .font(.caption)
@@ -39,7 +42,19 @@ struct DictionaryView: View {
             if let learnFromCorrections {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Learn words from your corrections", isOn: learnFromCorrections)
-                    Text("After a dictation, if you fix a word Skylark misheard, the correction is added here automatically. Watching happens on-device via Accessibility and nothing but the corrected word is stored.")
+                    Text("After a dictation, if you fix a word Skylark misheard, it asks whether to add the correction here. Works in apps where Skylark can read the text field, which leaves out most browsers, Slack and terminals. The check happens on this Mac, and nothing is saved unless you choose Add.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+            }
+
+            if let shareWithCloudSpeech {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Use your dictionary with cloud speech", isOn: shareWithCloudSpeech)
+                    Text("Sends up to 200 correct spellings with each recording so the cloud model recognizes your names and terms. Works with MAI Transcribe, GPT Transcribe, Deepgram and Voxtral; some providers may charge a little extra. Turn it off to keep unspoken terms on this Mac.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

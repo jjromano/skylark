@@ -269,16 +269,16 @@ struct SystemCommonWordCheckerTests {
 @Suite("Correction learning setting")
 struct CorrectionLearningSettingTests {
     // Mirrors AppController.learnFromCorrectionsKey (the executable target isn't
-    // importable here); this pins the persisted contract: default OFF, round-trips.
+    // importable here); this pins the persisted contract: default ON, an explicit choice wins.
     private let key = "dictionary.learnFromCorrections"
 
-    @Test("Defaults to OFF and round-trips through UserDefaults")
+    @Test("Defaults to ON and an explicit OFF is kept")
     func serializes() {
         let defaults = UserDefaults(suiteName: "skylark.test.\(UUID().uuidString)")!
-        #expect(defaults.bool(forKey: key) == false) // default OFF
+        #expect(defaults.object(forKey: key) as? Bool ?? true) // default ON
         defaults.set(true, forKey: key)
-        #expect(defaults.bool(forKey: key) == true)
+        #expect(defaults.object(forKey: key) as? Bool ?? true)
         defaults.set(false, forKey: key)
-        #expect(defaults.bool(forKey: key) == false)
+        #expect(!(defaults.object(forKey: key) as? Bool ?? true))
     }
 }
