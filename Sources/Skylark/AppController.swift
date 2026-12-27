@@ -167,6 +167,17 @@ final class AppController {
         Task { [orchestrator] in await orchestrator.setContextAwareCleanupEnabled(on) }
     }
 
+    /// Start on-device cleanup when a cloud cleanup is slow, and use whichever
+    /// finishes first. On by default; it never extends the cleanup timeout.
+    static let parallelLocalCleanupKey = "cleanup.localWhenCloudIsSlow"
+    private(set) var parallelLocalCleanupEnabled: Bool
+
+    func setParallelLocalCleanupEnabled(_ on: Bool) {
+        parallelLocalCleanupEnabled = on
+        UserDefaults.standard.set(on, forKey: Self.parallelLocalCleanupKey)
+        Task { [orchestrator] in await orchestrator.setParallelLocalCleanupEnabled(on) }
+    }
+
     /// Pause Music/Spotify while dictating (off by default; needs an Automation
     /// permission grant the first time it fires).
     static let pauseMediaKey = "pauseMediaWhileDictating"
@@ -757,6 +768,7 @@ final class AppController {
             hotkeyMouse: hotkeyMouse?.displayName,
             hotkeyCommand: hotkeyCommand?.displayName,
             contextAwareCleanup: contextAwareCleanupEnabled,
+            localCleanupWhenCloudIsSlow: parallelLocalCleanupEnabled,
             translationEnabled: translateEnabled,
             translationLanguage: translateTargetLanguage,
             audioRetentionEnabled: audioRetentionEnabled,
@@ -951,6 +963,7 @@ final class AppController {
             stored: UserDefaults.standard.integer(forKey: HistoryStore.audioRetentionDefaultsKey)
         )
         retentionDays = UserDefaults.standard.integer(forKey: HistoryStore.retentionDefaultsKey)
+        parallelLocalCleanupEnabled = UserDefaults.standard.object(forKey: Self.parallelLocalCleanupKey) as? Bool ?? true
         contextAwareCleanupEnabled = UserDefaults.standard.bool(forKey: Self.contextAwareCleanupKey)
         // Stale key from the removed live-preview prototype (never re-read now).
         UserDefaults.standard.removeObject(forKey: "recording.livePreview")
@@ -1308,6 +1321,9 @@ final class AppController {
         Task { [orchestrator, pressEnterEnabled] in await orchestrator.setPressEnterEnabled(pressEnterEnabled) }
         Task { [orchestrator, contextAwareCleanupEnabled] in
             await orchestrator.setContextAwareCleanupEnabled(contextAwareCleanupEnabled)
+        }
+        Task { [orchestrator, parallelLocalCleanupEnabled] in
+            await orchestrator.setParallelLocalCleanupEnabled(parallelLocalCleanupEnabled)
         }
         applyTranslationSetting()
         // Cache key presence off-main so no SwiftUI body ever touches the

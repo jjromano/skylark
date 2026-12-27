@@ -405,6 +405,18 @@ private struct HistoryDetailView: View {
                 // silent fallbacks ("local" while a cloud model is selected).
                 Text(record.cleanupEngine ?? (record.cleanText == nil ? "none (raw kept)" : "—"))
             }
+            if let failure = record.cleanupFailure {
+                GridRow {
+                    Text("Cleanup issue").foregroundStyle(.secondary)
+                    Text(failure)
+                }
+            }
+            if let fallback = record.sttFallback {
+                GridRow {
+                    Text("Cloud speech issue").foregroundStyle(.secondary)
+                    Text(fallback)
+                }
+            }
             GridRow {
                 Text("Duration").foregroundStyle(.secondary)
                 Text("\(record.durationMs) ms")

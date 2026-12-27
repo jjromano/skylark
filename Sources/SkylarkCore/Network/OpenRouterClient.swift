@@ -58,6 +58,7 @@ public struct OpenRouterClient: Sendable {
     private let keyProvider: @Sendable () -> String?
     private let session: URLSession
     private let baseURL: URL
+    private let warmer: ConnectionWarmer
 
     public init(
         keyProvider: @escaping @Sendable () -> String?,
@@ -67,6 +68,14 @@ public struct OpenRouterClient: Sendable {
         self.keyProvider = keyProvider
         self.session = session
         self.baseURL = baseURL
+        self.warmer = ConnectionWarmer(url: baseURL.appendingPathComponent("/api/v1/models"), session: session)
+    }
+
+    /// Open the connection ahead of a request. No-op without a key, since no
+    /// request will follow.
+    public func preconnect() async {
+        guard let key = keyProvider(), !key.isEmpty else { return }
+        await warmer.warm()
     }
 
     // MARK: - Transcription

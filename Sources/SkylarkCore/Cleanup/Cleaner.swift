@@ -184,6 +184,9 @@ public protocol Cleaner: Sendable {
     /// loading a model. Answers without waiting on a load in progress. Only a
     /// downloaded local model is ever not ready; everything else says true.
     func isReadyNow() async -> Bool
+    /// Called at Fn-down, while the user speaks: open any network connection the
+    /// cleanup will need. Never awaited on the paste path.
+    func prepareConnection() async
 }
 
 public extension Cleaner {
@@ -201,6 +204,8 @@ public extension Cleaner {
     }
 
     func isReadyNow() async -> Bool { true }
+
+    func prepareConnection() async {}
 }
 
 public enum CleanerError: Error, Sendable {
@@ -209,4 +214,22 @@ public enum CleanerError: Error, Sendable {
     case unavailable(reason: String)
     /// The model responded but with unusable output; caller keeps the raw text.
     case unusableOutput
+    /// The model responded, but `CleanupHygiene` refused the output for a
+    /// specific reason. Caller keeps the raw text.
+    case rejected(CleanupRejection)
+}
+
+/// Why `CleanupHygiene` refused a cleanup. Fixed labels only, safe to log and to
+/// store in History: they never carry transcript text.
+public enum CleanupRejection: String, Sendable, Equatable, CaseIterable {
+    case empty = "empty output"
+    case tooLong = "output too long"
+    case commentary = "added commentary"
+    case changedFigure = "changed a figure"
+    case untranslated = "not translated"
+    case leakedContext = "copied on-screen context"
+    case droppedNegation = "dropped a negation"
+    case droppedNumber = "dropped a number"
+    case diverged = "diverged from what was said"
+    case lostContent = "lost content"
 }

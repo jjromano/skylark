@@ -57,6 +57,7 @@ public enum DiagnosticsReport {
         public var hotkeyMouse: String?
         public var hotkeyCommand: String?
         public var contextAwareCleanup: Bool
+        public var localCleanupWhenCloudIsSlow: Bool
         public var translationEnabled: Bool
         public var translationLanguage: String
         public var audioRetentionEnabled: Bool
@@ -79,6 +80,7 @@ public enum DiagnosticsReport {
             hotkeyMouse: String?,
             hotkeyCommand: String?,
             contextAwareCleanup: Bool,
+            localCleanupWhenCloudIsSlow: Bool = true,
             translationEnabled: Bool,
             translationLanguage: String,
             audioRetentionEnabled: Bool,
@@ -99,6 +101,7 @@ public enum DiagnosticsReport {
             self.hotkeyMouse = hotkeyMouse
             self.hotkeyCommand = hotkeyCommand
             self.contextAwareCleanup = contextAwareCleanup
+            self.localCleanupWhenCloudIsSlow = localCleanupWhenCloudIsSlow
             self.translationEnabled = translationEnabled
             self.translationLanguage = translationLanguage
             self.audioRetentionEnabled = audioRetentionEnabled
@@ -190,6 +193,7 @@ public enum DiagnosticsReport {
         lines.append(("Hotkey (mouse)", s.hotkeyMouse ?? "none"))
         lines.append(("Hotkey (command mode)", s.hotkeyCommand ?? "unbound"))
         lines.append(("Context-aware cleanup", onOff(s.contextAwareCleanup)))
+        lines.append(("Local cleanup if cloud slow", onOff(s.localCleanupWhenCloudIsSlow)))
         lines.append(("Translation", s.translationEnabled ? "on → \(s.translationLanguage)" : "off"))
         lines.append(("Audio retention", s.audioRetentionEnabled ? "on (\(s.audioRetentionDays) days)" : "off"))
         lines.append(("History retention", s.historyRetentionDays <= 0 ? "keep forever" : "\(s.historyRetentionDays) days"))
@@ -215,7 +219,7 @@ public enum DiagnosticsReport {
         }
 
         let header = ["#", "timestamp", "app", "stt", "dur_ms", "raw_w", "cln_w", "cleanup",
-                      "cln_result", "stt_ms", "cln_ms", "inj_ms", "lat_ms"]
+                      "cln_result", "stt_ms", "cln_ms", "inj_ms", "lat_ms", "why"]
         var rows: [[String]] = [header]
 
         var truncationCount = 0
@@ -228,6 +232,7 @@ public enum DiagnosticsReport {
         var unchangedCleanupCount = 0
         var noResultCleanupCount = 0
         var noResultCleanupMs = 0
+        var reasons: [String: Int] = [:]
 
         for (idx, r) in records.enumerated() {
             let rawWords = WordCount.count(r.rawText)
@@ -253,7 +258,7 @@ public enum DiagnosticsReport {
                 cleanupResult = "changed"
             } else if let cleanupEngine = r.cleanupEngine {
                 cleanupResult = cleanupEngine == "raw" ? "raw" : "unchanged"
-            } else if let cleanupMs = r.cleanupMs, cleanupMs > 0 {
+            } else if r.cleanupFailure != nil || (r.cleanupMs ?? 0) > 0 {
                 cleanupResult = "no-result"
             } else {
                 cleanupResult = "skipped"
@@ -265,6 +270,12 @@ public enum DiagnosticsReport {
                 noResultCleanupCount += 1
                 noResultCleanupMs += cleanupMs
             }
+
+            // Fixed labels from the pipeline, never text from the dictation.
+            let why = [
+                r.cleanupFailure.map { "cleanup: \($0)" }, r.sttFallback.map { "speech: \($0)" },
+            ].compactMap { $0 }
+            for reason in why { reasons[reason, default: 0] += 1 }
 
             rows.append([
                 "\(idx + 1)",
@@ -280,6 +291,7 @@ public enum DiagnosticsReport {
                 r.cleanupMs.map { "\($0)" } ?? "-",
                 r.injectMs.map { "\($0)" } ?? "-",
                 "\(r.latencyMs)",
+                why.isEmpty ? "-" : why.joined(separator: "; "),
             ])
         }
 
@@ -304,6 +316,10 @@ public enum DiagnosticsReport {
             out += "  cleanup produced no usable result: \(noResultCleanupCount)"
                 + " (\(noResultCleanupMs) ms waited)\n"
         }
+        for (reason, count) in reasons.sorted(by: { ($1.value, $0.key) < ($0.value, $1.key) }) {
+            out += "  \(count)x \(reason)\n"
+        }
+        out += "  (why is recorded from 1.2.0; a fallback may still have produced the text)\n"
         out += "  (stt_ms/cln_ms/inj_ms are blank for rows recorded before 0.17.0)\n"
         return out
     }

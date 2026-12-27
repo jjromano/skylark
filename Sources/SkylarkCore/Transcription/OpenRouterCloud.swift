@@ -24,6 +24,8 @@ public struct OpenRouterCloud: Transcriber {
         // No local model to load/keep resident.
     }
 
+    public func prepareConnection() async { await client.preconnect() }
+
     public func transcribe(_ clip: AudioClip, hint: TranscriptionHint) async throws -> String {
         if FluidAudioParakeet.shouldSkip(clip) { return "" }
 

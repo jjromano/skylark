@@ -25,6 +25,11 @@ public struct HistoryRecord: Sendable, Equatable, Codable, Identifiable {
     public var transcribeMs: Int?
     public var cleanupMs: Int?
     public var injectMs: Int?
+    /// Why the selected cleanup engine did not produce the text, and why the
+    /// selected speech engine was replaced by the local one. Fixed content-free
+    /// labels; nil when nothing went wrong and for pre-v8 rows.
+    public var cleanupFailure: String?
+    public var sttFallback: String?
 
     public init(
         id: Int64? = nil,
@@ -42,7 +47,9 @@ public struct HistoryRecord: Sendable, Equatable, Codable, Identifiable {
         cleanupEngine: String? = nil,
         transcribeMs: Int? = nil,
         cleanupMs: Int? = nil,
-        injectMs: Int? = nil
+        injectMs: Int? = nil,
+        cleanupFailure: String? = nil,
+        sttFallback: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -60,6 +67,8 @@ public struct HistoryRecord: Sendable, Equatable, Codable, Identifiable {
         self.transcribeMs = transcribeMs
         self.cleanupMs = cleanupMs
         self.injectMs = injectMs
+        self.cleanupFailure = cleanupFailure
+        self.sttFallback = sttFallback
     }
 
     enum CodingKeys: String, CodingKey {
@@ -78,6 +87,8 @@ public struct HistoryRecord: Sendable, Equatable, Codable, Identifiable {
         case transcribeMs = "transcribe_ms"
         case cleanupMs = "cleanup_ms"
         case injectMs = "inject_ms"
+        case cleanupFailure = "cleanup_failure"
+        case sttFallback = "stt_fallback"
     }
 }
 
@@ -153,6 +164,17 @@ public actor HistoryStore {
         }
     }
 
+    /// Record how a detached cleanup ended when there is no new text to store:
+    /// the engine that ran and changed nothing, or why none did.
+    public func updateCleanupOutcome(id: Int64, engine: String?, failure: String?) async throws {
+        try await db.dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE history SET cleanup_engine = COALESCE(?, cleanup_engine), cleanup_failure = ? WHERE id = ?",
+                arguments: [engine, failure, id]
+            )
+        }
+    }
+
     /// Replace a row's transcription in place (History → Re-transcribe): the new
     /// engine's raw text overwrites `raw_text`, `clean_text` and `cleanup_engine`
     /// are cleared (no re-cleanup happens on this path), the `engine` column is
@@ -164,7 +186,8 @@ public actor HistoryStore {
             try db.execute(
                 sql: """
                 UPDATE history
-                SET raw_text = ?, clean_text = NULL, cleanup_engine = NULL, engine = ?, word_count = ?
+                SET raw_text = ?, clean_text = NULL, cleanup_engine = NULL,
+                    cleanup_failure = NULL, stt_fallback = NULL, engine = ?, word_count = ?
                 WHERE id = ?
                 """,
                 arguments: [rawText, engine, count, id]

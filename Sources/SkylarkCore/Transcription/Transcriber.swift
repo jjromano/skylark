@@ -74,6 +74,14 @@ public protocol Transcriber: Sendable {
     /// history rows record the engine that actually ran, not the one selected.
     var lastRunID: TranscriberID { get }
 
+    /// Why the most recent transcription used a fallback engine, as a fixed
+    /// content-free label; nil when the selected engine answered.
+    var lastFallbackReason: String? { get }
+
+    /// Called at Fn-down, while the user speaks: open any network connection the
+    /// transcription will need. Never awaited on the paste path.
+    func prepareConnection() async
+
     /// Token-level timings for the most recent `transcribe`, if the engine
     /// produces alignment (Parakeet TDT). The orchestrator reads this once,
     /// right after transcribing, and holds it for the current utterance to feed
@@ -85,5 +93,7 @@ public protocol Transcriber: Sendable {
 
 public extension Transcriber {
     var lastRunID: TranscriberID { id }
+    var lastFallbackReason: String? { nil }
+    func prepareConnection() async {}
     func lastTokenTimings() async -> [TranscriptTiming]? { nil }
 }

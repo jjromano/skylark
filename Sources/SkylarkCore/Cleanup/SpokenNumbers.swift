@@ -24,7 +24,11 @@ public enum SpokenNumbers {
     /// `text` to written form. Pure, deterministic, and idempotent.
     public static func format(_ text: String) -> String {
         guard !text.isEmpty else { return text }
+        return FigureNotation.apply(formatWords(text))
+    }
 
+    /// The spoken-word pass: number words become digits.
+    private static func formatWords(_ text: String) -> String {
         let tokens = tokenize(text)
 
         // Project the word tokens (maximal letter runs) into a parse array,
@@ -99,18 +103,23 @@ public enum SpokenNumbers {
         // Decimal: "point" followed by one or more single-digit words, each read
         // individually ("three point one four" → "3.14"). A "point" with no
         // digit word after it is left as prose (not consumed).
-        if idx < w.count, w[idx] == "point" {
+        // A two-digit number is read whole ("three point fifty six" → "3.56"),
+        // and further "point"s chain into a version ("one point two point three").
+        while idx < w.count, w[idx] == "point" {
             var digits = ""
             var k = idx + 1
             while k < w.count, let d = singleDigit(w[k]) {
                 digits += d
                 k += 1
             }
-            if !digits.isEmpty {
-                numberStr += "." + digits
-                idx = k
-                hasDecimal = true
+            if digits.isEmpty, let (value, count) = parseTwoDigit(w, k) {
+                digits = String(value)
+                k += count
             }
+            guard !digits.isEmpty else { break }
+            numberStr += "." + digits
+            idx = k
+            hasDecimal = true
         }
 
         // Percent modifier.
@@ -133,6 +142,11 @@ public enum SpokenNumbers {
                     if after < w.count, w[after] == "cent" || w[after] == "cents" {
                         result = "$" + numberStr + "." + pad2(centVal)
                         consumed = after + 1
+                    } else if after == w.count, k == idx + 1, centVal >= 10 {
+                        // "three dollars fifty six", with nothing after it that
+                        // the second number could be counting.
+                        result = "$" + numberStr + "." + String(centVal)
+                        consumed = after
                     }
                 }
             }
@@ -342,6 +356,60 @@ public enum SpokenNumbers {
         if !current.isEmpty { out.append(current) }
         return out
     }
+
+    /// Figures a transcript licenses without naming them as a cardinal: "two and
+    /// a half" (2.5), "half past two" (30), "a quarter to three" (2, 45), "a
+    /// dozen" (12), "a thousand" (1000). Read by the faithfulness guard only.
+    static func licensedFractionStrings(in text: String) -> [String] {
+        let w = tokenize(text).filter(\.isWord).map { $0.text.lowercased() }
+        let literal = text.split { !$0.isLetter && !$0.isNumber }.map { $0.lowercased() }
+        var out: [String] = []
+        func number(_ s: String) -> Int? { Int(s) ?? unitsMap[s] ?? tensMap[s] }
+        for i in literal.indices {
+            let next = i + 1 < literal.count ? literal[i + 1] : ""
+            let afterNext = i + 2 < literal.count ? literal[i + 2] : ""
+            switch literal[i] {
+            case "half" where next == "past": out.append("30")
+            case "half" where next == "a" && afterNext == "dozen": out.append("6")
+            case "half" where next == "a": out.append("0.5")
+            case "quarter" where next == "past" || next == "after": out.append("15")
+            case "quarter" where ["to", "till", "of"].contains(next):
+                if let hour = number(afterNext), (1...12).contains(hour) {
+                    out += ["45", String(hour == 1 ? 12 : hour - 1)]
+                }
+            case "dozen":
+                out.append("12")
+                if i > 0, let count = number(literal[i - 1]) { out.append(String(count * 12)) }
+            case "a", "an":
+                if let scale = scaleMap[next] { out.append(String(scale.value)) }
+            default: break
+            }
+        }
+        // "<number> and a half / a quarter / three quarters".
+        for (tail, fraction) in [
+            (["and", "a", "half"], ".5"), (["and", "a", "quarter"], ".25"),
+            (["and", "three", "quarters"], ".75"),
+        ] {
+            for i in w.indices where i + tail.count <= w.count && Array(w[i ..< i + tail.count]) == tail {
+                // The longest cardinal that ends right before "and".
+                for start in max(0, i - 6) ..< i {
+                    if let (value, used) = parseCardinal(w, start), start + used == i {
+                        out.append(String(value) + fraction)
+                        break
+                    }
+                }
+            }
+            for i in literal.indices where i + tail.count < literal.count
+                && Array(literal[(i + 1) ... (i + tail.count)]) == tail {
+                if let value = Int(literal[i]) { out.append(String(value) + fraction) }
+            }
+        }
+        return out
+    }
+
+    /// Spoken words a correct cleanup turns into notation ("milliliters" → "ml",
+    /// "version" → "v"), so the faithfulness ratios don't count them as dropped.
+    static let abbreviatedWords: Set<String> = Set(FigureNotation.units.keys).union(["version"])
 
     /// Parse a whole run of words left to right, emitting one digit string per
     /// number (cardinal or ordinal) found and skipping everything else.

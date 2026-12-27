@@ -87,6 +87,9 @@ public actor DictationOrchestrator {
     /// Reset per dictation; read once by `recordLatency`. Zero on the detached
     /// AX path, where cleanup happens after the text is already on screen.
     private var pasteCleanupElapsed: Duration = .zero
+    /// Why the selected cleanup engine didn't produce this utterance's text on
+    /// the paste path; nil when it did. Fixed labels only.
+    private var pasteCleanupFailure: String?
     private var silencePeakThreshold: Float = SilenceDetector.peakThreshold
     /// Whether Whisper Mode post-capture clip normalization runs. Pushed by
     /// `applyWhisperTuning` alongside the silence floor, so it mirrors the same
@@ -122,6 +125,9 @@ public actor DictationOrchestrator {
     /// Opt-in toggle (Settings → General). When on and a reader is wired, the AX
     /// read is kicked off at recording start.
     private var contextAwareCleanupEnabled = false
+    /// Start local cleanup alongside a slow cloud one (Settings, default on; the
+    /// app layer pushes the stored value).
+    private var parallelLocalCleanupEnabled = false
     /// Field context captured during the CURRENT recording, or nil when the read
     /// hasn't finished, wasn't enabled, or found nothing. Read — never awaited —
     /// at cleanup time so the AX read never delays Fn-up→paste.
@@ -427,6 +433,12 @@ public actor DictationOrchestrator {
         whisperNormalizationEnabled = enabled
     }
 
+    /// Toggle local cleanup alongside a slow cloud one. Applies to the next
+    /// dictation.
+    public func setParallelLocalCleanupEnabled(_ enabled: Bool) {
+        parallelLocalCleanupEnabled = enabled
+    }
+
     /// Toggle context-aware cleanup (Settings → General). Applies to the next
     /// recording; no effect without a wired `fieldContextReader`.
     public func setContextAwareCleanupEnabled(_ enabled: Bool) {
@@ -563,6 +575,12 @@ public actor DictationOrchestrator {
         setupTask = Task { [modeProvider, dictionary, snippetProvider, cleanupIntensity, translateTo] in
             await Self.buildSetup(bundleID: bundleID, modeProvider: modeProvider, dictionary: dictionary, snippets: snippetProvider, intensity: cleanupIntensity, translateTo: translateTo)
         }
+        // Open the cloud connections now, while the user speaks, so an idle spell
+        // doesn't add a handshake to the wait at Fn-up. Detached and unawaited.
+        Task { [transcriber, setupTask, weak self] in
+            await transcriber.prepareConnection()
+            if let setup = await setupTask?.value { await self?.prepareCleanupConnection(setup) }
+        }
         // Context-aware cleanup (opt-in): read the on-screen text around the caret
         // now, while the user speaks — detached, off the audio/paste path. The
         // result is consumed at cleanup time ONLY if it has arrived; it must never
@@ -584,6 +602,12 @@ public actor DictationOrchestrator {
         }
         publish(listeningState(level: 0))
         startLevelForwarding()
+    }
+
+    private func prepareCleanupConnection(_ setup: SessionSetup) async {
+        let tier = tierOverride ?? setup.mode.cleanupTier
+        guard case .cloud = tier else { return }
+        await cleaners.cleaner(for: tier).prepareConnection()
     }
 
     /// Store the AX-read field context for the current recording. Rejected when a
@@ -651,6 +675,7 @@ public actor DictationOrchestrator {
         // Fresh per utterance: the detached AX path never calls `cleanForPaste`,
         // so a stale value would bill this dictation for the previous one's wait.
         pasteCleanupElapsed = .zero
+        pasteCleanupFailure = nil
         let interval = signposter.beginInterval("fnup_to_inserted")
         defer { signposter.endInterval("fnup_to_inserted", interval) }
 
@@ -1060,6 +1085,7 @@ public actor DictationOrchestrator {
                 rawText: rawText,
                 cleanText: syncCleanText,
                 cleanupEngine: syncCleanupEngine,
+                cleanupFailure: pasteCleanupFailure,
                 modeID: setup.mode.id,
                 durationSec: clip.duration,
                 latencyMs: summary.totalMs,
@@ -1448,6 +1474,7 @@ public actor DictationOrchestrator {
         rawText: String,
         cleanText: String?,
         cleanupEngine: String?,
+        cleanupFailure: String?,
         modeID: String,
         durationSec: TimeInterval,
         latencyMs: Double,
@@ -1469,7 +1496,9 @@ public actor DictationOrchestrator {
             cleanupEngine: cleanupEngine,
             transcribeMs: Int(stages.transcribeMs.rounded()),
             cleanupMs: Int(stages.cleanupMs.rounded()),
-            injectMs: Int(stages.injectMs.rounded())
+            injectMs: Int(stages.injectMs.rounded()),
+            cleanupFailure: cleanupFailure,
+            sttFallback: transcriber.lastFallbackReason
         )
         historyRecord(record, clip)
     }
@@ -1906,8 +1935,12 @@ public actor DictationOrchestrator {
         if outcome == nil {
             // Cloud too slow → degrade to local cleanup (it replaces the on-screen
             // raw in place) instead of leaving raw silently.
-            outcome = await localFallbackAfterTimeout(sourceText, context: contexts.local, timedOutTier: tier)
+            if let rescue = await localFallbackAfterTimeout(sourceText, context: contexts.local, timedOutTier: tier) {
+                noteContinuation.yield(rescue.note)
+                outcome = rescue.outcome
+            }
         }
+        let failure = primary?.failureLabel
         guard let outcome else {
             if case .failed(let reason) = primary {
                 logger.notice("cleanup degraded: failed (\(reason, privacy: .public))→raw kept (tier \(Self.tierString(tier), privacy: .public))")
@@ -1916,11 +1949,15 @@ public actor DictationOrchestrator {
                 logger.notice("cleanup degraded: timeout→raw kept (tier \(Self.tierString(tier), privacy: .public))")
                 noteContinuation.yield("Cleanup didn't finish in time — raw text kept")
             }
+            emitHistoryUpdate(timestamp: historyTimestamp, cleanText: nil, cleanupFailure: failure)
             fireCorrectionSettled(token, finalText: token.text)
             return
         }
         let finalText = fitToField(outcome.text)
         guard finalText != insertedRawText else {
+            emitHistoryUpdate(
+                timestamp: historyTimestamp, cleanText: nil, cleanupEngine: outcome.engine, cleanupFailure: failure
+            )
             // Cleanup was a no-op: raw stands on screen — watch that.
             fireCorrectionSettled(token, finalText: token.text)
             return
@@ -1928,7 +1965,9 @@ public actor DictationOrchestrator {
         do {
             try await injector.replace(token, with: finalText)
             // Replace succeeded — record the clean text against this dictation.
-            emitHistoryUpdate(timestamp: historyTimestamp, cleanText: finalText, cleanupEngine: outcome.engine)
+            emitHistoryUpdate(
+                timestamp: historyTimestamp, cleanText: finalText, cleanupEngine: outcome.engine, cleanupFailure: failure
+            )
             // The cleaned text (with the same leading separator the replace
             // re-applied) is what now sits on screen — watch that.
             fireCorrectionSettled(token, finalText: token.leadingSeparator + finalText)
@@ -1937,6 +1976,9 @@ public actor DictationOrchestrator {
             // The cleaned text exists but can't be applied here — say so
             // instead of silently leaving raw (the user picked a cleanup tier).
             noteContinuation.yield("This app doesn't support in-place cleanup — raw text kept")
+            emitHistoryUpdate(
+                timestamp: historyTimestamp, cleanText: nil, cleanupFailure: "app refused the in-place replacement"
+            )
             // Raw still stands on screen — watch that.
             fireCorrectionSettled(token, finalText: token.text)
         }
@@ -1944,7 +1986,9 @@ public actor DictationOrchestrator {
 
     /// Emit a clean-text update for a previously-recorded dictation (matched by
     /// timestamp in the sink). Off the paste path; no-op without a sink.
-    private func emitHistoryUpdate(timestamp: Date, cleanText: String, cleanupEngine: String? = nil) {
+    private func emitHistoryUpdate(
+        timestamp: Date, cleanText: String?, cleanupEngine: String? = nil, cleanupFailure: String? = nil
+    ) {
         guard let historyUpdate else { return }
         historyUpdate(HistoryRecord(
             timestamp: timestamp,
@@ -1953,7 +1997,8 @@ public actor DictationOrchestrator {
             engine: "",
             durationMs: 0,
             latencyMs: 0,
-            cleanupEngine: cleanupEngine
+            cleanupEngine: cleanupEngine,
+            cleanupFailure: cleanupFailure
         ))
     }
 
@@ -1965,12 +2010,21 @@ public actor DictationOrchestrator {
     enum CleanAttempt: Sendable {
         case cleaned(CleanOutcome)
         case timedOut
-        /// Content-free reason, for the log only.
+        /// Content-free reason, for the log and the history row.
         case failed(String)
 
         var outcome: CleanOutcome? {
             if case .cleaned(let outcome) = self { return outcome }
             return nil
+        }
+
+        /// Fixed label for the history row; nil when the attempt succeeded.
+        var failureLabel: String? {
+            switch self {
+            case .cleaned: return nil
+            case .timedOut: return "timed out"
+            case .failed(let reason): return reason
+            }
         }
     }
 
@@ -1997,18 +2051,21 @@ public actor DictationOrchestrator {
             // takes. A failed cleaner still leaves raw standing.
             return await Self.tracked(cleaner, text, context: context)
         }
-        return await withTaskGroup(of: CleanAttempt.self) { group in
-            group.addTask {
-                await Self.tracked(cleaner, text, context: context)
-            }
-            group.addTask {
-                try? await Task.sleep(for: cap)
-                return .timedOut
-            }
-            let first = await group.next() ?? .timedOut
-            group.cancelAll()
-            return first
+        // Unstructured tasks feeding one stream, NOT a task group: a group waits
+        // for every child, so an engine slow to notice cancellation would hold
+        // the paste past the cap. A cancelled caller ends the stream early.
+        let (attempts, sink) = AsyncStream<CleanAttempt>.makeStream()
+        let work = Task { sink.yield(await Self.tracked(cleaner, text, context: context)) }
+        let clock = Task {
+            guard (try? await Task.sleep(for: cap)) != nil else { return }
+            sink.yield(.timedOut)
         }
+        defer {
+            work.cancel()
+            clock.cancel()
+        }
+        for await attempt in attempts { return attempt }
+        return .timedOut
     }
 
     private static func tracked(
@@ -2028,6 +2085,7 @@ public actor DictationOrchestrator {
     static func failureReason(_ error: any Error) -> String {
         switch error {
         case CleanerError.unusableOutput: return "output rejected by the faithfulness guard"
+        case CleanerError.rejected(let why): return "rejected by safety check: \(why.rawValue)"
         case CleanerError.unavailable(let reason): return "unavailable: \(reason)"
         default:
             // Domain and code, never the description (which can quote a URL).
@@ -2061,6 +2119,90 @@ public actor DictationOrchestrator {
         return regions.allSatisfy { $0.endSample <= $0.startSample }
     }
 
+    /// Cleaned text from an on-device engine standing in for the selected one,
+    /// and what to tell the user. The caller shows the note, because a rescue
+    /// that loses its race to the cloud must not announce itself.
+    struct LocalRescue: Sendable {
+        let outcome: CleanOutcome
+        let note: String
+    }
+
+    /// How long a cloud cleanup runs alone before local joins it: a third of the
+    /// budget, at most one second. A December 2026 diagnostics export had 33 of 38 cloud
+    /// cleanups done inside a second, so most dictations never start local.
+    static func cloudHeadStart(budget: Duration) -> Duration { min(.seconds(1), budget / 3) }
+
+    private enum CleanupEvent: Sendable {
+        case primary(CleanAttempt)
+        case joinLocal
+        case local(LocalRescue?)
+        case deadline
+    }
+
+    /// Run the selected cleaner, and an on-device stand-in once it is needed,
+    /// inside ONE `budget`. Local starts when the primary fails, or after
+    /// `headStart` if the primary is still running; the first usable text wins.
+    /// `knownFailure` skips a primary that can't run (a model not loaded yet).
+    private func cleanWithinBudget(
+        _ cleaner: any Cleaner, tier: CleanupTier, text: String, contexts: CleanupContexts,
+        budget: Duration, headStart: Duration?, knownFailure: CleanAttempt?
+    ) async -> (primary: CleanAttempt, rescue: LocalRescue?) {
+        let started = ContinuousClock.now
+        let (events, sink) = AsyncStream<CleanupEvent>.makeStream()
+        var tasks: [Task<Void, Never>] = [Task {
+            guard (try? await Task.sleep(for: budget)) != nil else { return }
+            sink.yield(.deadline)
+        }]
+        defer { for task in tasks { task.cancel() } }
+        if let knownFailure {
+            sink.yield(.primary(knownFailure))
+        } else {
+            tasks.append(Task { sink.yield(.primary(await Self.tracked(cleaner, text, context: contexts.primary))) })
+            if let headStart {
+                tasks.append(Task {
+                    guard (try? await Task.sleep(for: headStart)) != nil else { return }
+                    sink.yield(.joinLocal)
+                })
+            }
+        }
+
+        var primary: CleanAttempt?
+        var localStarted = false
+        var localFinished = false
+        for await event in events {
+            switch event {
+            case .primary(let attempt):
+                if attempt.outcome != nil { return (attempt, nil) }
+                primary = attempt
+                if localFinished { return (attempt, nil) }
+            case .joinLocal:
+                break
+            case .local(let rescue):
+                if let rescue { return (primary ?? .failed("slow, local finished first"), rescue) }
+                localFinished = true
+                if let primary { return (primary, nil) }
+            case .deadline:
+                return (primary ?? .timedOut, nil)
+            }
+            guard !localStarted else { continue }
+            localStarted = true
+            let remaining = budget - started.duration(to: ContinuousClock.now)
+            guard remaining >= Self.minimumFallbackRemainder else {
+                if let primary { return (primary, nil) }
+                localFinished = true
+                continue
+            }
+            tasks.append(Task {
+                sink.yield(.local(await self.localFallbackAfterTimeout(
+                    text, context: contexts.local, timedOutTier: tier, cap: remaining,
+                    skipColdModels: true, primaryWasCold: knownFailure != nil
+                )))
+            })
+        }
+        // The stream only ends early when the caller was cancelled.
+        return (primary ?? .timedOut, nil)
+    }
+
     /// After cleanup fails or times out, try the remaining on-device engines
     /// before giving up to raw. If cloud was primary, Qwen gets the first part
     /// of the budget and Apple keeps a reserved final slice. If Qwen was primary,
@@ -2073,7 +2215,7 @@ public actor DictationOrchestrator {
     private func localFallbackAfterTimeout(
         _ text: String, context: CleanupContext, timedOutTier: CleanupTier,
         cap: Duration? = nil, skipColdModels: Bool = false, primaryWasCold: Bool = false
-    ) async -> CleanOutcome? {
+    ) async -> LocalRescue? {
         let budget = cap ?? localFallbackTimeout
         if timedOutTier == .local {
             guard let fallback = cleaners.localFallbackCleaner() else { return nil }
@@ -2089,14 +2231,15 @@ public actor DictationOrchestrator {
                 }
                 return nil
             }
+            let note: String
             if primaryWasCold {
                 logger.notice("cleanup degraded: selected local model still loading→Apple Intelligence")
-                noteContinuation.yield(Self.localModelLoadingNote)
+                note = Self.localModelLoadingNote
             } else {
                 logger.notice("cleanup degraded: selected local→Apple Intelligence after failure or timeout")
-                noteContinuation.yield("Selected local cleanup failed or timed out. Used Apple Intelligence instead.")
+                note = "Selected local cleanup failed or timed out. Used Apple Intelligence instead."
             }
-            return outcome
+            return LocalRescue(outcome: outcome, note: note)
         }
 
         guard let selectedLocal = cleaners.selectedLocalCleaner() else { return nil }
@@ -2116,8 +2259,7 @@ public actor DictationOrchestrator {
                    selectedLocal, text, context: context, cap: qwenBudget
                ) {
                 logger.notice("cleanup degraded: cloud→selected local after failure or timeout")
-                noteContinuation.yield("Cloud cleanup failed or timed out. Used local cleanup instead.")
-                return outcome
+                return LocalRescue(outcome: outcome, note: "Cloud cleanup was slow or failed. Used local cleanup instead.")
             }
 
             let remaining = budget - started.duration(to: ContinuousClock.now)
@@ -2126,22 +2268,22 @@ public actor DictationOrchestrator {
                       apple, text, context: context, cap: remaining
                   )
             else { return nil }
+            let note: String
             if localIsCold {
                 logger.notice("cleanup degraded: cloud→Apple Intelligence (selected local model still loading)")
-                noteContinuation.yield("Cloud cleanup failed. Used Apple Intelligence instead.")
+                note = "Cloud cleanup failed. Used Apple Intelligence instead."
             } else {
                 logger.notice("cleanup degraded: cloud→local model→Apple Intelligence")
-                noteContinuation.yield("Cloud and selected local cleanup failed. Used Apple Intelligence instead.")
+                note = "Cloud and selected local cleanup failed. Used Apple Intelligence instead."
             }
-            return outcome
+            return LocalRescue(outcome: outcome, note: note)
         }
 
         guard let outcome = await cleanWithTimeout(
             selectedLocal, text, context: context, cap: budget
         ) else { return nil }
         logger.notice("cleanup degraded: cloud→local after failure or timeout (from tier \(Self.tierString(timedOutTier), privacy: .public))")
-        noteContinuation.yield("Cloud cleanup failed or timed out. Used local cleanup instead.")
-        return outcome
+        return LocalRescue(outcome: outcome, note: "Cloud cleanup was slow or failed. Used local cleanup instead.")
     }
 
     /// The deterministic stand-in for cleanup on a transcript too short to be
@@ -2155,7 +2297,10 @@ public actor DictationOrchestrator {
         // short enough to skip the model (< 3 words) can't actually contain a
         // "word dot word" address — kept for defense in depth if the threshold
         // ever changes.
-        return CleanOutcome(text: SpokenAddresses.format(ShortTranscript.format(text)), engine: ShortTranscript.engineLabel)
+        // Figures are formatted here too, or a bare "one hundred milliliters"
+        // would be the one place they stay spelled out.
+        let figures = SpokenNumbers.format(text)
+        return CleanOutcome(text: SpokenAddresses.format(ShortTranscript.format(figures)), engine: ShortTranscript.engineLabel)
     }
 
     /// The cap for the PRIMARY pre-paste cleaner: the configured timeout when
@@ -2183,8 +2328,8 @@ public actor DictationOrchestrator {
         if let short = shortTranscriptOutcome(text, context: contexts.primary) { return short }
         // ONE budget for the whole blank-screen wait: the selected cleanup
         // timeout (the bound only when it is "Off"). A primary that times out
-        // has spent it, so raw lands at once; only a primary that fails FAST
-        // leaves time for a fallback. The 2026-09-08 human pass measured a 5 s
+        // has spent it, so raw lands at once. Local cleanup only ever runs INSIDE
+        // it: after a fast failure, or alongside a slow cloud. The 2026-09-08 human pass measured a 5 s
         // timeout plus a fallback stacked on top: 6.4 s and 7.3 s of nothing.
         let budget = prePasteCap(cleanupTimeout)
         // A downloaded model that is not resident yet would spend the budget
@@ -2194,23 +2339,23 @@ public actor DictationOrchestrator {
         if tier == .local, !(await cleaner.isReadyNow()) {
             primaryIsCold = true
         }
-        let first: CleanAttempt = primaryIsCold
-            ? .failed("selected local model not loaded yet")
-            : await cleanAttempt(cleaner, text, context: contexts.primary, cap: budget)
+        var headStart: Duration?
+        if case .cloud = tier, parallelLocalCleanupEnabled { headStart = Self.cloudHeadStart(budget: budget) }
+        let (first, rescue) = await cleanWithinBudget(
+            cleaner, tier: tier, text: text, contexts: contexts, budget: budget, headStart: headStart,
+            knownFailure: primaryIsCold ? .failed("selected local model not loaded yet") : nil
+        )
+        pasteCleanupFailure = first.failureLabel
         if let outcome = first.outcome {
             cleanupWatchdog.record(.completed)
             return outcome
         }
-        let remaining = budget - cleanupStart.duration(to: ContinuousClock.now)
-        if remaining >= Self.minimumFallbackRemainder,
-           let local = await localFallbackAfterTimeout(
-               text, context: contexts.local, timedOutTier: tier, cap: remaining,
-               skipColdModels: true, primaryWasCold: primaryIsCold
-           ) {
-            // The primary failed but a fallback rescued it inside the budget,
-            // so the user still got cleaned text. Not a wasted wait.
+        if let rescue {
+            // An on-device engine rescued it inside the budget, so the user
+            // still got cleaned text. Not a wasted wait.
             cleanupWatchdog.record(.completed)
-            return local
+            noteContinuation.yield(rescue.note)
+            return rescue.outcome
         }
         if case .failed(let reason) = first {
             // Not a timeout, so no "raise your timeout" advice either.

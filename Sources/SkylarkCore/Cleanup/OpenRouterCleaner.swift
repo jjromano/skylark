@@ -21,6 +21,8 @@ public struct OpenRouterCleaner: Cleaner {
         self.tier = .cloud(slug: entry.slug)
     }
 
+    public func prepareConnection() async { await client.preconnect() }
+
     public func clean(_ transcript: String, context: CleanupContext) async throws -> String {
         let messages = [
             ChatMessage(role: .system, content: CleanupPrompt.instructions(context: context)),
@@ -59,8 +61,9 @@ public struct OpenRouterCleaner: Cleaner {
             // degraded for this reason (never the transcript or the answer).
             Self.logger.notice("cloud cleanup response truncated (finish_reason length) — degrading to local/raw")
             throw CleanerError.unavailable(reason: "OpenRouter cleanup response truncated")
-        } catch is OpenRouterError {
-            throw CleanerError.unavailable(reason: "OpenRouter cleanup request failed")
+        } catch let error as OpenRouterError {
+            // The label names the kind of failure only, never a server message.
+            throw CleanerError.unavailable(reason: "OpenRouter \(FallbackTranscriber.reason(error))")
         }
 
         // Shared hygiene with LocalCleaner: trim/unquote, and reject empty,

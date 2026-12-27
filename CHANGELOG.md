@@ -6,6 +6,28 @@ PATCH for fixes/polish. Every release bumps `CFBundleShortVersionString` in
 `Resources/Info.plist` — the version users see in Settings → Account, where
 **Check for Updates** tells them a newer build is on GitHub.
 
+## 1.2.0 - 2026-12-27
+
+- **Cleanup gives up far less often.** The safety check that compares cleaned
+  text with what you said was rejecting correct cleanups when you stuttered,
+  restarted a sentence, corrected yourself or spoke a number. Those now pass. A
+  changed amount, a dropped "not" or missing content is still blocked.
+- **Versions, units and prices come out as figures.** "Version three point one"
+  becomes v3.1, "one hundred milliliters" becomes 100ml, and "three dollars and
+  fifty six cents" becomes $3.56, with or without a cleanup model.
+- **A slow cloud no longer means raw text.** If cloud cleanup takes longer than
+  about a second, your Mac starts cleaning the same words and whichever finishes
+  first is used. The cleanup timeout still limits the total wait. On by default:
+  Settings, "Use local cleanup when the cloud is slow".
+- **The timeout is now a hard limit.** A cleanup engine that was slow to stop
+  could hold the paste past it.
+- **Connects while you speak.** Pressing Fn opens the connection to your cloud
+  provider, so a dictation after a break should wait less. No audio, text or key
+  is sent, and nothing is sent when you use local engines.
+- **History and Diagnostics say what went wrong.** Each dictation records why
+  cloud speech or cleanup was replaced, such as "timed out" or "rejected by
+  safety check: changed a figure". Never the words themselves.
+
 ## 1.1.0 - 2026-09-26
 
 - Added a setting for downloaded Qwen cleanup models: keep the selected model ready, or unload it after five minutes idle to save memory. Cold cleanup immediately uses Apple Intelligence when available, otherwise keeps the raw transcript. A single tap of the bound Fn dictation key starts loading Qwen again without pasting text.

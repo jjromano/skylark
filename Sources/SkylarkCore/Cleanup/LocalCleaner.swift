@@ -176,6 +176,7 @@ public struct LocalCleaner: Cleaner {
         // capital from a proper noun the speaker actually used.
         var parts: [(cleaned: String, raw: String)] = []
         var successfulChunkCount = 0
+        var lastFailure: any Error = CleanerError.unusableOutput
         parts.reserveCapacity(allChunks.count)
         for chunk in capped {
             // The orchestrator owns the original transcript and the fallback
@@ -205,6 +206,7 @@ public struct LocalCleaner: Cleaner {
                 // silently continuing the loop with a partial rewrite.
                 throw CancellationError()
             } catch {
+                lastFailure = error
                 parts.append((chunk, chunk)) // keep this chunk's raw text; never fail the whole
             }
         }
@@ -212,7 +214,7 @@ public struct LocalCleaner: Cleaner {
         // Per-chunk raw preservation is useful when only one window is bad. If
         // every attempted generation failed validation or threw, the selected
         // model did no cleanup at all, so let the registry try Apple instead.
-        guard successfulChunkCount > 0 else { throw CleanerError.unusableOutput }
+        guard successfulChunkCount > 0 else { throw lastFailure }
         await backend.prewarm(instructions: instructions)
         return Self.joinChunks(parts)
     }

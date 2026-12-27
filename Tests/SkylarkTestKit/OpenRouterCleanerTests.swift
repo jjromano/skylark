@@ -68,7 +68,7 @@ struct OpenRouterCleanerTests {
             do {
                 _ = try await cleaner.clean(input, context: CleanupContext())
                 Issue.record("expected unusableOutput")
-            } catch CleanerError.unusableOutput {
+            } catch CleanerError.rejected(.tooLong) {
                 // expected
             }
         }

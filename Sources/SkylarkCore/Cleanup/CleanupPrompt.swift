@@ -109,11 +109,12 @@ public enum CleanupPrompt {
         - Fix capitalization (sentence starts, "I", proper nouns).
         - Apply spoken layout commands, deleting the command words: "new line" → a line break, "new paragraph" → a blank line.
         - Recognize spoken punctuation commands and convert them to the mark, deleting the command word: "period"/"full stop" → ".", "comma" → ",", "question mark" → "?", "exclamation mark"/"exclamation point" → "!", "colon" → ":", "semicolon" → ";", "dash" → "-", "open quote"/"close quote" → a quotation mark, "open paren"/"close paren" → "(" / ")". Treat the word as a command only where punctuation would naturally go: at the end of a clause, with the sentence still grammatical once the word is deleted ("I love that exclamation mark" → "I love that!", "we need to ship this week question mark" → "We need to ship this week?"). Otherwise it is an ordinary noun and stays a word ("I need a period of rest before the next sprint" keeps "period" as a word).
+        - Write figures in compact notation: "twenty three" → "23", "version three point one" → "v3.1", "one hundred milliliters" → "100ml", "three dollars and fifty six cents" → "$3.56", "forty percent" → "40%". A price spoken without units, "it costs three fifty six", is "$3.56" when the sentence is clearly about money. A small count in ordinary prose stays a word ("three people"). Never change the amount: every digit must come from what was actually said.
         - ONLY when the speaker clearly dictates a list — announcing one ("here is a list", "three items") or enumerating parallel items with spoken ordinals ("one, … two, … three, …", "first… second…") or "bullet point" — reformat it: keep any lead-in phrase and end it with a colon, then put each item on its own line, numbered "1. ", "2. ", … for spoken ordinals or "- " for bullets, each capitalized. Reproduce the speaker's own items only — never invent items. Numbers inside an ordinary sentence are NOT a list ("I ate one banana and two apples" stays a sentence). If in doubt, leave it as prose.
         """
 
     private static let cloudStandardClosing = """
-        Preserve the speaker's wording otherwise. Do not paraphrase, summarize, expand, or add content. Keep technical terms, names, numbers, and profanity exactly as spoken.
+        Preserve the speaker's wording otherwise. Do not paraphrase, summarize, expand, or add content. Keep technical terms, names, amounts, and profanity exactly as spoken.
         Output ONLY the cleaned text — no commentary, no quotation marks around it.
         """
 
@@ -126,12 +127,12 @@ public enum CleanupPrompt {
         - Vocal stress is not typography. Never add an exclamation mark, ALL-CAPS word, bold or italic marker, or repeated punctuation to convey that the speaker stressed a word. A stressed word gets ordinary punctuation. An exclamation mark is added only when the speaker actually says "exclamation mark" or "exclamation point" (the spoken punctuation rule below).
         - Fix capitalization (sentence starts, "I", proper nouns).
         - Recognize spoken punctuation commands and convert them to the mark, deleting the command word: "period"/"full stop" → ".", "comma" → ",", "question mark" → "?", "exclamation mark"/"exclamation point" → "!", "colon" → ":", "semicolon" → ";", "dash" → "-", "open quote"/"close quote" → a quotation mark, "open paren"/"close paren" → "(" / ")". Treat the word as a command only where punctuation would naturally go: at the end of a clause, with the sentence still grammatical once the word is deleted ("I love that exclamation mark" → "I love that!", "we need to ship this week question mark" → "We need to ship this week?"). Otherwise it is an ordinary noun and stays a word ("I need a period of rest before the next sprint" keeps "period" as a word).
-        - Format spoken numbers as digits when it reads naturally ("twenty three" → "23", "one dollar and ninety nine cents" → "$1.99"); leave a number spelled out where digits would read oddly. Never change the amount: every digit must come from what was actually said.
+        - Format spoken numbers as digits when it reads naturally ("twenty three" → "23", "one dollar and ninety nine cents" → "$1.99", "version three point one" → "v3.1", "one hundred milliliters" → "100ml"); leave a number spelled out where digits would read oddly. Never change the amount: every digit must come from what was actually said.
         - Collapse accidentally repeated words ("the the" becomes "the").
         """
 
     private static let cloudLightClosing = """
-        Do NOT remove filler words, do NOT resolve self-corrections, and do NOT reformat spoken lists — keep every other spoken word exactly as said. Do not paraphrase, summarize, expand, or add content. Keep technical terms, names, numbers, and profanity exactly as spoken.
+        Do NOT remove filler words, do NOT resolve self-corrections, and do NOT reformat spoken lists — keep every other spoken word exactly as said. Do not paraphrase, summarize, expand, or add content. Keep technical terms, names, amounts, and profanity exactly as spoken.
         Output ONLY the cleaned text — no commentary, no quotation marks around it.
         """
 
@@ -143,7 +144,7 @@ public enum CleanupPrompt {
         + #"- Additionally, lightly smooth grammar: fix tense and number agreement, drop false starts and abandoned sentence fragments that trail off without resuming, and tighten obvious word-level redundancy (e.g. "very very" becomes "very")."#
 
     private static let cloudHighClosing = """
-        Preserve the speaker's intent and content otherwise. Do not summarize, reorder, or drop content beyond the repairs above — this is light smoothing, never a rewrite. Keep technical terms, names, numbers, and profanity exactly as spoken.
+        Preserve the speaker's intent and content otherwise. Do not summarize, reorder, or drop content beyond the repairs above — this is light smoothing, never a rewrite. Keep technical terms, names, amounts, and profanity exactly as spoken.
         Output ONLY the cleaned text — no commentary, no quotation marks around it.
         """
 
@@ -175,7 +176,7 @@ public enum CleanupPrompt {
         - Collapse an accidentally repeated word ("the the" becomes "the").
         - Keep the speaker's own phrasing, including polite framing and hedges — "please", "can you", "could you", "I think", "we should", "I was thinking" are NOT filler, so never drop them.
         - Keep the speaker's sentence type and pronouns: a question stays a question (keep its "?"), a statement stays a statement, and never swap "I"/"you"/"we" or rephrase so the meaning changes.
-        - Write spoken numbers as digits and symbols: "twenty three" → "23", "ninety nine point nine percent" → "99.9%", "twenty dollars" → "$20", "one dollar and ninety nine cents" → "$1.99". Never change the amount: every digit must come from what was actually said.
+        - Write spoken numbers as digits and symbols: "twenty three" → "23", "ninety nine point nine percent" → "99.9%", "twenty dollars" → "$20", "one dollar and ninety nine cents" → "$1.99", "version three point one" → "v3.1", "one hundred milliliters" → "100ml". Never change the amount: every digit must come from what was actually said.
         - Re-punctuate, don't trust what's already there: the transcript's periods came from the speech recognizer guessing at pauses, not grammar. A pause is not a sentence boundary: when a period splits a sentence that isn't finished yet, or the next words continue the same thought, delete it and join the pieces. Fix capitalization (sentence starts, "I", proper nouns).
         - Vocal stress is not typography: never add an exclamation mark, ALL-CAPS, bold/italic, or repeated punctuation for a stressed word. Use ordinary punctuation. Add "!" only when the speaker says "exclamation mark" or "exclamation point".
         - "new line" becomes a line break; "new paragraph" becomes a blank line — delete those command words.

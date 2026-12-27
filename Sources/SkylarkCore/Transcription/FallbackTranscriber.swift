@@ -36,29 +36,16 @@ public struct FallbackTranscriber: Transcriber {
 
     /// True provenance for history: primary's id until a run falls back.
     public var lastRunID: TranscriberID { lastRun.value }
+    private let lastFallback = LockedBox<String?>(nil)
+    public var lastFallbackReason: String? { lastFallback.value }
+
+    public func prepareConnection() async { await primary.prepareConnection() }
 
     /// The most recent local decode. A cloud win abandons it, but a local engine
     /// does not stop on cancellation, and Parakeet is not safe to enter twice at
     /// once (it swaps shared decoder state across an await). The next local run
     /// waits for this one first; in practice it has finished long before.
     private let lastLocalRun = LockedBox<Task<Void, Never>?>(nil)
-
-    private final class LockedBox<Value: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: Value
-        init(_ value: Value) { stored = value }
-        var value: Value {
-            get { lock.withLock { stored } }
-            set { lock.withLock { stored = newValue } }
-        }
-        /// Replace the value with one built from the current value, atomically.
-        func update(_ body: (Value) -> Value) -> Value {
-            lock.withLock {
-                stored = body(stored)
-                return stored
-            }
-        }
-    }
 
     public init(
         primary: any Transcriber,
@@ -156,6 +143,7 @@ public struct FallbackTranscriber: Transcriber {
             switch event {
             case .cloud(.success(let text)):
                 lastRun.value = primary.id
+                lastFallback.value = nil
                 return text
             case .cloud(.failure(let error)):
                 cloudError = error
@@ -187,6 +175,7 @@ public struct FallbackTranscriber: Transcriber {
         let slow = (error as? FallbackTranscriberError) == .primaryTimedOut
         notice(slow ? "Cloud speech was slow — used the local engine" : "Cloud transcription unavailable — used the local engine")
         lastRun.value = fallback.id
+        lastFallback.value = Self.reason(error)
         return text
     }
 

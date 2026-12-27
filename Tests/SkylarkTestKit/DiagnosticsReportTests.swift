@@ -43,6 +43,20 @@ struct DiagnosticsReportTests {
         )
     }
 
+    @Test("Failure reasons are listed and counted, even for a row with no cleanup time")
+    func failureReasons() {
+        let record = HistoryRecord(
+            timestamp: Self.fixedDate, rawText: Self.secretRaw, engine: "parakeet", durationMs: 1000, latencyMs: 10,
+            cleanupFailure: "timed out", sttFallback: "server error 503"
+        )
+        let report = DiagnosticsReport.build(
+            environment: environment(), settings: settings(), dictations: [record, record], logs: []
+        )
+        #expect(report.contains("cleanup: timed out; speech: server error 503"))
+        #expect(report.contains("2x cleanup: timed out"))
+        #expect(!report.contains("SECRETRAW"))
+    }
+
     // The distinctive transcript strings we feed in — the report must NEVER
     // contain any of these (privacy regression guard).
     private static let secretRaw = "SECRETRAWTRANSCRIPTMARKER quick brown fox jumps"

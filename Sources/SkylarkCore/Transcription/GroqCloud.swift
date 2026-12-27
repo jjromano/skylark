@@ -38,6 +38,8 @@ public struct GroqCloud: Transcriber {
         // Nothing resident to load.
     }
 
+    public func prepareConnection() async { await client.preconnect() }
+
     public func transcribe(_ clip: AudioClip, hint: TranscriptionHint) async throws -> String {
         // Same too-short/silent guard every other engine applies, so a clip the
         // local engines would skip never costs a round trip or money.

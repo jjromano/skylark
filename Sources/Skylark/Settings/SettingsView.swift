@@ -475,6 +475,14 @@ private struct GeneralPane: View {
                 Text("The longest a paste waits for cleanup, in total. If cleanup runs out of time your words are pasted as spoken; if it fails quickly, another engine gets the time that is left. Before anything is on screen the wait is always capped at 10 seconds; “30 seconds” and “Off” apply in full only after raw text is already visible.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Toggle("Use local cleanup when the cloud is slow", isOn: Binding(
+                    get: { controller.parallelLocalCleanupEnabled },
+                    set: { controller.setParallelLocalCleanupEnabled($0) }
+                ))
+                .disabled(controller.cleanupOverride == "raw" || controller.cleanupOverride == "local")
+                Text("If a cloud cleanup takes longer than about a second, your Mac starts cleaning the same words and whichever finishes first is pasted. The cleanup timeout still applies.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Toggle("Use on-screen context", isOn: Binding(
                     get: { controller.contextAwareCleanupEnabled },
                     set: { controller.setContextAwareCleanupEnabled($0) }

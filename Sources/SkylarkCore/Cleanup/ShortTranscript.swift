@@ -74,7 +74,7 @@ public enum ShortTranscript {
     public static func format(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = trimmed.first else { return text }
-        if isLoneAddress(trimmed) { return trimmed }
+        if isLoneAddress(trimmed) || isLoneFigure(trimmed) { return trimmed }
         var result = String(first).uppercased() + trimmed.dropFirst()
         if let last = result.last, !terminators.contains(last) {
             result.append(".")
@@ -96,6 +96,13 @@ public enum ShortTranscript {
               token[token.index(before: dot)].isLetter else { return false }
         let tail = token[token.index(after: dot)...]
         return tail.count >= 2 && tail.allSatisfy { $0.isLetter }
+    }
+
+    /// One token that is a formatted figure ("v3.1", "100ml", "$3.56", "40%"):
+    /// a sentence period or a capital would corrupt it in a form field.
+    static func isLoneFigure(_ token: String) -> Bool {
+        token.range(of: #"^(v\d+(\.\d+)+|[$€£]\d[\d,]*(\.\d+)?|\d[\d,]*(\.\d+)?(%|[A-Za-z]{1,3}))$"#,
+                    options: .regularExpression) != nil
     }
 
     private static func wordCount(_ text: String) -> Int {

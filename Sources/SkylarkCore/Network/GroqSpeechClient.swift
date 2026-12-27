@@ -37,6 +37,7 @@ public struct GroqSpeechClient: Sendable {
     private let keyProvider: @Sendable () -> String?
     private let session: URLSession
     private let baseURL: URL
+    private let warmer: ConnectionWarmer
     private let logger = Logger(subsystem: "com.jjromano.skylark", category: "network")
 
     public init(
@@ -47,6 +48,13 @@ public struct GroqSpeechClient: Sendable {
         self.keyProvider = keyProvider
         self.session = session
         self.baseURL = baseURL
+        self.warmer = ConnectionWarmer(url: baseURL.appendingPathComponent("/openai/v1/models"), session: session)
+    }
+
+    /// Open the connection ahead of a request. No-op without a key.
+    public func preconnect() async {
+        guard let key = keyProvider(), !key.isEmpty else { return }
+        await warmer.warm()
     }
 
     /// Response shape. Groq returns OpenAI's `{"text": ...}`; `usage` is present

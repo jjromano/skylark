@@ -8,7 +8,7 @@ import Foundation
 ///
 /// A cleanup model is only ever allowed to *repair* the transcript. This turns
 /// its raw response into trusted cleaned text, or throws
-/// `CleanerError.unusableOutput` so the caller keeps the raw transcript, when
+/// `CleanerError.rejected` so the caller keeps the raw transcript, when
 /// the model instead:
 ///   - returned nothing usable (empty / runaway length),
 ///   - stopped cleaning and started talking to the user (meta-commentary), or
@@ -40,7 +40,7 @@ public enum CleanupHygiene {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Sanitize `output`, then reject it (throwing `.unusableOutput`, so the
+    /// Sanitize `output`, then reject it (throwing `.rejected`, so the
     /// caller keeps the raw transcript) when it's empty, runaway-long, chatbot
     /// meta-commentary, drops a negation present in `transcript`, or diverges
     /// too far from it. Returns the trusted cleaned text otherwise.
@@ -81,40 +81,35 @@ public enum CleanupHygiene {
         translated: Bool = false
     ) throws -> String {
         let cleaned = sanitize(output)
-        guard !cleaned.isEmpty, cleaned.count <= transcript.count * 3 else {
-            throw CleanerError.unusableOutput
-        }
+        guard !cleaned.isEmpty else { throw CleanerError.rejected(.empty) }
+        guard cleaned.count <= transcript.count * 3 else { throw CleanerError.rejected(.tooLong) }
         if isMetaCommentary(cleaned, transcript: transcript) {
-            throw CleanerError.unusableOutput
+            throw CleanerError.rejected(.commentary)
         }
         // The remaining guards all compare against the SOURCE-language transcript
         // (shared vocabulary, content-word count, negation count). A translation
         // shares none of that by design, so they only fire in non-translated mode.
         if !translated {
-            if dropsNegation(from: transcript, to: cleaned) {
-                throw CleanerError.unusableOutput
-            }
-            // Numbers are excluded from the vocabulary/count ratios (so spoken→
-            // digit conversion isn't punished), which leaves a numbers-heavy
-            // clause drop invisible to those floors ("transfer twenty three
-            // thousand … dollars … to vendor now" → "Transfer to vendor now."
-            // retains 100% of its non-number words). This dedicated guard closes
-            // that gap by counting number *units*, not words — a dropped amount
-            // deletes a whole unit even when every surviving word is kept.
-            if dropsNumberUnit(from: transcript, to: cleaned) {
-                throw CleanerError.unusableOutput
+            // Dropped negations, dropped amounts, lost vocabulary, lost clauses.
+            // A stutter or an explicit "scratch that" legitimately removes all
+            // of those, so a failure is re-judged against what the speaker was
+            // left saying once the abandoned words are gone.
+            if let failure = lossFailure(
+                raw: transcript, cleaned: cleaned,
+                retentionFloor: retentionFloor, contentLossFloor: contentLossFloor
+            ), !RetractedSpeech.readings(of: transcript, cleaned: cleaned).contains(where: {
+                lossFailure(
+                    raw: $0, cleaned: cleaned,
+                    retentionFloor: retentionFloor, contentLossFloor: contentLossFloor
+                ) == nil
+            }) {
+                throw CleanerError.rejected(failure)
             }
             // A figure the raw doesn't license means the model CHANGED an amount
             // ("one dollar and ninety nine cents" → "$1.09"). Silently wrong
             // numbers are worse than an uncleaned transcript, so raw stands.
             if fabricatesFigure(in: cleaned, from: transcript) {
-                throw CleanerError.unusableOutput
-            }
-            if divergesFrom(transcript, cleaned: cleaned, retentionFloor: retentionFloor) {
-                throw CleanerError.unusableOutput
-            }
-            if let contentLossFloor, losesContent(transcript, cleaned: cleaned, floor: contentLossFloor) {
-                throw CleanerError.unusableOutput
+                throw CleanerError.rejected(.changedFigure)
             }
         } else {
             // Translated-only rejections, from live CJK probes of the on-device
@@ -123,11 +118,11 @@ public enum CleanupHygiene {
             // repeated with `---` separators. Both mean the model failed to
             // translate — the faithful raw transcript is the better outcome.
             if cleaned.contains("<transcript") || cleaned.contains("\n---\n") {
-                throw CleanerError.unusableOutput
+                throw CleanerError.rejected(.untranslated)
             }
         }
         if let fieldContext, echoesFieldContext(cleaned, transcript: transcript, fieldContext: fieldContext) {
-            throw CleanerError.unusableOutput
+            throw CleanerError.rejected(.leakedContext)
         }
         // Everything below runs on already-trusted output and REPAIRS it —
         // nothing here can reject. Both passes compare against the source-
@@ -153,6 +148,25 @@ public enum CleanupHygiene {
     }
 
     // MARK: - Guards
+
+    /// The first guard against LOST speech that `cleaned` fails, or nil.
+    ///
+    /// Numbers are excluded from the vocabulary/count ratios (so spoken→digit
+    /// conversion isn't punished), which leaves a numbers-heavy clause drop
+    /// invisible to those floors ("transfer twenty three thousand … dollars … to
+    /// vendor now" → "Transfer to vendor now." keeps 100% of its non-number
+    /// words). `dropsNumberUnit` closes that gap by counting number *units*.
+    private static func lossFailure(
+        raw: String, cleaned: String, retentionFloor: Double, contentLossFloor: Double?
+    ) -> CleanupRejection? {
+        if dropsNegation(from: raw, to: cleaned) { return .droppedNegation }
+        if dropsNumberUnit(from: raw, to: cleaned) { return .droppedNumber }
+        if divergesFrom(raw, cleaned: cleaned, retentionFloor: retentionFloor) { return .diverged }
+        if let contentLossFloor, losesContent(raw, cleaned: cleaned, floor: contentLossFloor) {
+            return .lostContent
+        }
+        return nil
+    }
 
     /// The model stopped cleaning and started addressing the user (answering,
     /// prefacing, or explaining). A tell only counts when it is NOT something
@@ -196,8 +210,8 @@ public enum CleanupHygiene {
     /// — cheap protection against meaning inversion ("I can't see" → "I can
     /// see"). Deliberately excludes bare "no", which is usually a self-
     /// correction marker ("meet Tuesday, no, Friday") the cleaner is SUPPOSED
-    /// to drop, not a sentential negation. A genuine self-correction that drops
-    /// "not"/"never" is rare and merely falls back to the (faithful) raw text.
+    /// to drop, not a sentential negation. A stutter or an explicit correction
+    /// that drops "not"/"never" is excused by `RetractedSpeech`.
     static func dropsNegation(from raw: String, to cleaned: String) -> Bool {
         negationCount(cleaned) < negationCount(raw)
     }
@@ -314,10 +328,15 @@ public enum CleanupHygiene {
     /// Count maximal consecutive runs of number tokens as one unit each.
     private static func numberUnitCount(_ text: String) -> Int {
         let normalized = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        let tokens = normalized.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         var units = 0
         var inRun = false
-        for token in normalized.split(whereSeparator: { $0.isWhitespace }) {
-            if isNumberToken(String(token)) {
+        for (i, token) in tokens.enumerated() {
+            // "the one we should use": a pronoun, not an amount.
+            let isPronoun = token.filter(\.isLetter) == "one"
+                && i > 0 && pronounOneLeads.contains(tokens[i - 1])
+                && !(i + 1 < tokens.count && isNumberToken(tokens[i + 1]))
+            if !isPronoun, isNumberToken(token) {
                 if !inRun { units += 1; inRun = true }
             } else {
                 inRun = false
@@ -325,6 +344,9 @@ public enum CleanupHygiene {
         }
         return units
     }
+
+    /// Words that make a following bare "one" a pronoun.
+    private static let pronounOneLeads: Set<String> = ["the", "this", "that", "which", "another"]
 
     /// A whitespace-delimited token that reads as (part of) a number: any token
     /// carrying a digit ("23", "$20", "99.9%", "23,456", and a digit fused into a
@@ -417,8 +439,14 @@ public enum CleanupHygiene {
                     license.license(accumulated)
                     j += 1
                 }
+                // "three fifty six" as a price, "three point ten" as a version.
+                if i + 1 < sequence.count, isPureDigits(sequence[i + 1]), sequence[i + 1].count == 2 {
+                    license.license(sequence[i] + "." + sequence[i + 1])
+                }
             }
         }
+        // Amounts spoken without a cardinal: "two and a half", "a dozen".
+        for s in SpokenNumbers.licensedFractionStrings(in: raw) { license.license(s) }
         // A spoken scale word licenses the scaled figure too, since the model may
         // write it out in full ("one point five million" → "1,500,000").
         var multipliers: [Double] = []
@@ -549,6 +577,7 @@ public enum CleanupHygiene {
                     && !spokenAddressWords.contains($0)
                     && !selfCorrectionMarkers.contains($0)
                     && !numberWords.contains($0)
+                    && !SpokenNumbers.abbreviatedWords.contains($0)
                     && !isNumericToken($0)
             }
     }

@@ -213,6 +213,16 @@ public final class SkylarkDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v8") { db in
+            // Why a dictation did not get what the user selected: a fixed label
+            // for a cleanup that failed or was too slow, and for a cloud speech
+            // engine that was replaced by the local one. Never transcript text.
+            try db.alter(table: "history") { t in
+                t.add(column: "cleanup_failure", .text)
+                t.add(column: "stt_fallback", .text)
+            }
+        }
+
         return migrator
     }
 }

@@ -68,12 +68,19 @@ public actor HistoryHub {
     }
 
     /// Update the clean text of a previously-recorded dictation (matched by
-    /// timestamp). No-op if the record wasn't tracked or carries no clean text.
+    /// timestamp), and how that cleanup ended. No-op if the record wasn't tracked.
     /// `HistoryStore.updateEditedText` recomputes `word_count` from the new
     /// text, so the row's count always reflects whichever text is now final.
     public func updateClean(_ record: HistoryRecord) async {
-        guard let clean = record.cleanText, let id = ids[record.timestamp] else { return }
-        try? await store.updateEditedText(id: id, new: clean, cleanupEngine: record.cleanupEngine)
+        guard let id = ids[record.timestamp] else { return }
+        if let clean = record.cleanText {
+            try? await store.updateEditedText(id: id, new: clean, cleanupEngine: record.cleanupEngine)
+        }
+        if record.cleanupFailure != nil || (record.cleanText == nil && record.cleanupEngine != nil) {
+            try? await store.updateCleanupOutcome(
+                id: id, engine: record.cleanupEngine, failure: record.cleanupFailure
+            )
+        }
     }
 
     /// Fire-and-forget append sink for the orchestrator (`historyRecord`).
