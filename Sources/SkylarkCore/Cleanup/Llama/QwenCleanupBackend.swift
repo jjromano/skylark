@@ -62,6 +62,8 @@ public actor QwenCleanupBackend: LocalCleanupBackend {
     /// "Apple Intelligence" (see `LocalCleanupBackend.engineID`).
     public nonisolated var engineID: String { "local:\(model.id)" }
 
+    public nonisolated var isTranscriptCleanerOnly: Bool { model.promptStyle == .s1Mini }
+
     // MARK: - LocalCleanupBackend
 
     public func unavailability() async -> String? {
@@ -106,7 +108,7 @@ public actor QwenCleanupBackend: LocalCleanupBackend {
     public func prewarm(instructions: String) async {
         guard !retired else { return }
         guard await runner.isLoaded else { return }
-        try? await runner.warm(prompt: LlamaChatML.systemPrefix(instructions: instructions))
+        try? await runner.warm(prompt: Self.warmPrefix(instructions: instructions, model: model))
     }
 
     // MARK: - Explicit lifecycle (off the paste path)
@@ -130,7 +132,7 @@ public actor QwenCleanupBackend: LocalCleanupBackend {
             try await runner.load()
             guard !retired, unloadEpoch == epoch else { return }
             if let instructions {
-                try await runner.warm(prompt: LlamaChatML.systemPrefix(instructions: instructions))
+                try await runner.warm(prompt: Self.warmPrefix(instructions: instructions, model: model))
             }
             guard !retired, unloadEpoch == epoch else { return }
             resident = true
@@ -185,14 +187,29 @@ public actor QwenCleanupBackend: LocalCleanupBackend {
     /// assistant turn (with Qwen3 thinking suppressed for the models that have a
     /// thinking mode).
     public static func prompt(instructions: String, userMessage: String, model: LocalCleanupModel) -> String {
-        LlamaChatML.prompt(
-            messages: [
-                .init(role: .system, content: instructions),
-                .init(role: .user, content: userMessage),
-            ],
+        let system: String, user: String
+        switch model.promptStyle {
+        case .skylark:
+            (system, user) = (instructions, userMessage)
+        case .s1Mini:
+            system = s1MiniInstructions
+            user = s1MiniControlLine + "\n" + CleanupPrompt.transcript(fromUserMessage: userMessage)
+        }
+        return LlamaChatML.prompt(
+            messages: [.init(role: .system, content: system), .init(role: .user, content: user)],
             suppressThinking: model.suppressesThinking
         )
     }
+
+    /// The part of `prompt` that is the same for every dictation.
+    static func warmPrefix(instructions: String, model: LocalCleanupModel) -> String {
+        LlamaChatML.systemPrefix(
+            instructions: model.promptStyle == .s1Mini ? s1MiniInstructions : instructions)
+    }
+
+    /// Both verbatim from S1-mini's model card.
+    static let s1MiniInstructions = "You are a text normalizer for speech-to-text transcripts. The input begins with a control line specifying the styling, structure, and context settings; clean the transcript to match those settings and output only the cleaned text."
+    static let s1MiniControlLine = "[Styling: semi-formal] [Structure: lists] [Context: general]"
 
     /// Trim ChatML residue and any `<think>` leakage before the text reaches
     /// `CleanupHygiene.validate`.

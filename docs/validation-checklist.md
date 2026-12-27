@@ -78,7 +78,7 @@ not a formality.
       launches from `/Applications`.
 - [ ] Onboarding auto-advances to "You're set" once Microphone, Accessibility,
       and Input Monitoring are all granted (no manual "Continue" needed).
-- [ ] Parakeet (~483 MB) downloads with progress shown in the menu bar;
+- [ ] Parakeet (~610 MB) downloads with progress shown in the menu bar;
       dictation unlocks once it's ready.
 - [ ] **TCC persistence:** after everything works, run `make app` again and
       relaunch — permissions must NOT be re-requested (the whole point of the

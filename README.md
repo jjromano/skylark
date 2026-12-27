@@ -18,8 +18,8 @@ generated there. Install it with Homebrew (below) or by cloning this repo.
 - macOS 26 or later.
 - Command Line Tools only — **no Xcode required.** If you don't already
   have them: `xcode-select --install`.
-- About 1.2 GB of free disk for local speech models: Parakeet TDT v3
-  (~483 MB, downloaded automatically on first launch) plus Whisper
+- About 1.3 GB of free disk for local speech models: Parakeet Ultra
+  (~610 MB, downloaded automatically on first launch) plus Whisper
   large-v3-turbo (~626 MB, optional — only downloaded if you switch to it).
 
 ## Install
@@ -100,7 +100,7 @@ rather make the intent explicit (or if you ever run without Skylark active),
 set **System Settings → Keyboard → Press 🌐 key to: Do Nothing**.
 
 **First-launch model download:** the first time you dictate, Skylark
-downloads the Parakeet speech model (~483 MB) from Hugging Face in the
+downloads the Parakeet speech model (~610 MB) from Hugging Face in the
 background. Dictation works as soon as it finishes; the menu bar shows
 download progress in the meantime.
 
@@ -275,6 +275,14 @@ use `make test`, which runs the identical suite through the standalone
 | [FluidAudio](https://github.com/FluidInference/FluidAudio) | Apache-2.0 | Local Parakeet ASR + Silero VAD, Neural Engine |
 | [argmax-oss-swift (WhisperKit)](https://github.com/argmaxinc/argmax-oss-swift) | MIT | Local Whisper large-v3-turbo fallback engine |
 | [GRDB.swift](https://github.com/groue/GRDB.swift) | MIT | SQLite persistence (history, modes, dictionary) |
+
+Speech weights: [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
+by Moondream, post-trained from NVIDIA's Parakeet TDT 0.6B v3 and converted to
+Core ML by FluidInference (CC BY 4.0). Downloaded at first use, not bundled.
+
+Optional cleanup weights: [S1-mini](https://huggingface.co/superwhisper/s1-mini-GGUF)
+by Superwhisper, derived from Qwen3-0.6B (Apache-2.0 plus a naming term), and
+Qwen3 by Alibaba Cloud (Apache-2.0).
 
 The Fn-key event tap and push-to-talk/double-tap state machine are adapted
 from [Hex](https://github.com/kitlangton/Hex) (MIT) and

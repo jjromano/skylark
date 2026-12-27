@@ -11,6 +11,8 @@ import SkylarkCore
 /// Off by default (needs models on disk + a clip). Run with:
 ///   SKYLARK_LIVE_DEEPVOCAB_EVAL=1 SKYLARK_DEEPVOCAB_CLIP=/path/to/clip.wav \
 ///     make test TESTFLAGS='--filter liveDeepVocabRescore'
+/// Several clips can be comma-separated. `SKYLARK_DEEPVOCAB_VARIANT=ultra` and
+/// `SKYLARK_DEEPVOCAB_MODELS_DIR` choose the Parakeet weights.
 @Suite("Deep-vocabulary live rescorer eval")
 struct DeepVocabularyLiveEvalTests {
 
@@ -24,31 +26,38 @@ struct DeepVocabularyLiveEvalTests {
         guard ProcessInfo.processInfo.environment["SKYLARK_LIVE_DEEPVOCAB_EVAL"] == "1" else {
             return
         }
-        let clipPath = ProcessInfo.processInfo.environment["SKYLARK_DEEPVOCAB_CLIP"] ?? ""
-        guard let clip = WavDecoder.decode(url: URL(fileURLWithPath: clipPath)) else {
-            Issue.record("SKYLARK_DEEPVOCAB_CLIP missing or unreadable: \(clipPath)")
+        let environment = ProcessInfo.processInfo.environment
+        let paths = (environment["SKYLARK_DEEPVOCAB_CLIP"] ?? "").split(separator: ",").map(String.init)
+        guard !paths.isEmpty else {
+            Issue.record("SKYLARK_DEEPVOCAB_CLIP is not set")
             return
         }
+        let variant = ParakeetVariant(rawValue: environment["SKYLARK_DEEPVOCAB_VARIANT"] ?? "") ?? .v3
+        let modelsDirectory = environment["SKYLARK_DEEPVOCAB_MODELS_DIR"].map { URL(fileURLWithPath: $0) }
 
-        let engine = FluidAudioParakeet()
+        let engine = FluidAudioParakeet(modelsDirectory: modelsDirectory ?? ModelPaths.models, variant: variant)
         try await engine.warmUp()
-        let raw = try await engine.transcribe(clip, hint: .none)
-        let timings = await engine.lastTokenTimings()
-        print("EVAL raw: \(raw)")
-        print("EVAL timings: \(timings?.count ?? -1) tokens")
-        guard let timings, !raw.isEmpty else {
-            Issue.record("no transcription/timings from Parakeet")
-            return
-        }
 
         // The dictionary state from the live corruption repro (history row 1424).
         let dictionary = StubDictionary(stored: [
             DictionaryEntry(phrase: "CLAUDE.md", misspellings: ["CLOD.md", "Cloud.md"], source: .manual),
             DictionaryEntry(phrase: "Claude", misspellings: ["clod"], source: .manual),
         ])
-
         let rescorer = FluidAudioDeepVocabularyRescorer(dictionary: dictionary)
-        let rescored = await rescorer.rescore(rawText: raw, samples: clip.samples, timings: timings)
-        print("EVAL rescored: \(rescored ?? "<nil — kept raw>")")
+
+        for path in paths {
+            guard let clip = WavDecoder.decode(url: URL(fileURLWithPath: path)) else {
+                Issue.record("unreadable clip: \(path)")
+                continue
+            }
+            let raw = try await engine.transcribe(clip, hint: .none)
+            guard let timings = await engine.lastTokenTimings(), !raw.isEmpty else {
+                Issue.record("no transcription/timings from Parakeet")
+                continue
+            }
+            let rescored = await rescorer.rescore(rawText: raw, samples: clip.samples, timings: timings)
+            print("EVAL \(variant.rawValue) raw:      \(raw)")
+            print("EVAL \(variant.rawValue) rescored: \(rescored ?? "<nil, kept raw>")")
+        }
     }
 }

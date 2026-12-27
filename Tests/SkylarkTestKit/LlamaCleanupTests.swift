@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import SkylarkCore
+@testable import SkylarkCore
 
 /// Model-free coverage of the llama.cpp/Qwen cleanup tier: ChatML assembly,
 /// Qwen3 thinking suppression, `<think>` stripping, GGUF path resolution, and the
@@ -93,6 +93,45 @@ struct LlamaCleanupTests {
         #expect(!prompt.contains("<think>"))
     }
 
+    @Test("S1-mini gets its own prompt and the bare transcript, and warms the same prefix")
+    func s1MiniPrompt() {
+        let prompt = QwenCleanupBackend.prompt(
+            instructions: "SKYLARK", userMessage: CleanupPrompt.userMessage(transcript: "um hello"), model: .s1Mini)
+        #expect(!prompt.contains("SKYLARK"))
+        #expect(prompt.contains(
+            "<|im_start|>user\n[Styling: semi-formal] [Structure: lists] [Context: general]\num hello<|im_end|>"))
+        #expect(prompt.hasPrefix(QwenCleanupBackend.warmPrefix(instructions: "SKYLARK", model: .s1Mini)))
+    }
+
+    private struct TidyOnlyBackend: LocalCleanupBackend {
+        let output: String
+        var isTranscriptCleanerOnly: Bool { true }
+        func unavailability() async -> String? { nil }
+        func generate(instructions: String, userMessage: String, maximumResponseTokens: Int) async throws -> String { output }
+        func prewarm(instructions: String) async {}
+    }
+
+    @Test("A tidy-only model declines translation and Light cleanup, so Apple does them")
+    func tidyOnlyDeclines() async throws {
+        let cleaner = LocalCleaner(backend: TidyOnlyBackend(output: "Hello there."))
+        #expect(try await cleaner.clean("hello there", context: .init()) == "Hello there.")
+        await #expect(throws: CleanerError.self) {
+            try await cleaner.clean("hello there", context: .init(translateTo: "es"))
+        }
+        await #expect(throws: CleanerError.self) {
+            try await cleaner.clean("hello there", context: .init(intensity: .light))
+        }
+    }
+
+    @Test("A respelled address is refused; a correct one passes")
+    func respelledAddress() {
+        let heard = "the repo is at github dot com slash j j romano slash skylark"
+        #expect(LocalCleaner.keepsAddresses("The repo is at github.com/jjromano/skylark.", transcript: heard))
+        #expect(!LocalCleaner.keepsAddresses("The repo is at github.com/jjromano/scylark.", transcript: heard))
+        #expect(!LocalCleaner.keepsAddresses("Email jon@example.com.", transcript: "email john at example dot com"))
+        #expect(LocalCleaner.keepsAddresses("Use and/or, v3.1.", transcript: "use and or version three point one"))
+    }
+
     // MARK: - Output hygiene
 
     @Test("postprocess strips a leaked think block")
@@ -160,9 +199,9 @@ struct LlamaCleanupTests {
         }
     }
 
-    @Test("Registry exposes both Qwen entries by stable id")
+    @Test("Registry exposes every model by stable id")
     func registryLookup() {
-        #expect(LocalCleanupModel.all.map(\.id) == ["qwen3-1.7b", "qwen3-4b-instruct"])
+        #expect(LocalCleanupModel.all.map(\.id) == ["s1-mini", "qwen3-1.7b", "qwen3-4b-instruct"])
         #expect(LocalCleanupModel.model(id: "qwen3-1.7b") == .qwen3_1_7B)
         #expect(LocalCleanupModel.model(id: "qwen3-4b-instruct") == .qwen3_4BInstruct)
         #expect(LocalCleanupModel.model(id: "nope") == nil)

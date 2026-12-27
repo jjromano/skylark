@@ -17,7 +17,9 @@ public final class SystemCommonWordChecker: @unchecked Sendable {
     private let path: String
     private let lock = NSLock()
     private var loaded = false
-    private var words: Set<String> = []
+    /// Lowercased entry → whether the list itself writes it in lowercase, i.e.
+    /// it is a word rather than a name ("Jon").
+    private var words: [String: Bool] = [:]
 
     public init(path: String = "/usr/share/dict/words") {
         self.path = path
@@ -28,21 +30,39 @@ public final class SystemCommonWordChecker: @unchecked Sendable {
         guard !tokens.isEmpty else { return false }
         let set = wordSet()
         guard !set.isEmpty else { return false }
-        return tokens.allSatisfy { set.contains($0) }
+        return tokens.allSatisfy { set[$0] != nil }
     }
 
-    private func wordSet() -> Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        if !loaded {
-            words = Self.load(path)
-            loaded = true
+    /// Whether `word` is an everyday English word rather than a name. Unlike
+    /// `isCommonWord` this skips entries the list capitalises and accepts
+    /// regular inflections, which the list mostly leaves out ("clouds").
+    public func isOrdinaryWord(_ word: String) -> Bool {
+        let word = word.lowercased()
+        loadIfNeeded()
+        // Immutable once loaded.
+        if words[word] == true { return true }
+        for (ending, stems) in [("ies", ["y"]), ("es", ["", "e"]), ("s", [""]), ("ed", ["", "e"]), ("ing", ["", "e"])]
+        where word.hasSuffix(ending) && word.count >= ending.count + 3 {
+            let base = word.dropLast(ending.count)
+            if stems.contains(where: { words[base + $0] == true }) { return true }
         }
+        return false
+    }
+
+    private func wordSet() -> [String: Bool] {
+        loadIfNeeded()
         return words
     }
 
-    private static func load(_ path: String) -> Set<String> {
-        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
-        return Set(content.split(whereSeparator: \.isNewline).map { $0.lowercased() })
+    private func loadIfNeeded() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !loaded else { return }
+        loaded = true
+        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        for line in content.split(whereSeparator: \.isNewline) {
+            let lowered = line.lowercased()
+            if lowered == line { words[lowered] = true } else if words[lowered] == nil { words[lowered] = false }
+        }
     }
 }

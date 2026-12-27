@@ -39,7 +39,10 @@ let package = Package(
     ],
     dependencies: [
         // Local Parakeet ASR + Silero VAD (Apache-2.0, no external transitive deps).
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.15.6"),
+        // Pinned exactly: `Package.resolved` is gitignored, so an open range let two
+        // machines build the same commit against different speech libraries. Move
+        // this only after re-running Scripts/bench.sh and the live speech evals.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8"),
         // Persistence (MIT) — history/dictionary/modes/model-registry storage.
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
         // WhisperKit fallback STT engine (MIT). Package/repo renamed to

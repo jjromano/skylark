@@ -356,7 +356,7 @@ final class AppController {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .parakeet: return "Parakeet TDT v3"
+            case .parakeet: return "Parakeet"
             case .whisper: return "Whisper large-v3-turbo"
             case .appleSpeech: return "Apple Speech"
             case .vad: return "Silero VAD"
@@ -365,7 +365,7 @@ final class AppController {
         }
         var approxSize: String {
             switch self {
-            case .parakeet: return "~483 MB"
+            case .parakeet: return "~610 MB"
             case .whisper: return "~626 MB"
             case .appleSpeech: return "system-managed"
             case .vad: return "few MB"
@@ -387,6 +387,11 @@ final class AppController {
         /// on-disk size, no download-to-our-dir, no delete.
         var isSystemManaged: Bool { self == .appleSpeech }
     }
+
+    /// The Parakeet weights on disk (v3 until an existing user upgrades).
+    private(set) var parakeetVariant: ParakeetVariant = .preferred()
+    /// Download fraction while Ultra is fetched to replace v3, else nil.
+    private(set) var parakeetUpgradeProgress: Double?
 
     enum ManagedModelState: Equatable {
         case notDownloaded
@@ -1425,7 +1430,7 @@ final class AppController {
     /// This used to be an unconditional `parakeet.warmUp()` fired before
     /// `bootstrapSelection()` applied the persisted choice: a user on Whisper or
     /// Apple Speech who had deleted the Parakeet model got an unrequested Hugging
-    /// Face connection and a ~483 MB download at every launch (P2-4). The choice
+    /// Face connection and a large download at every launch (P2-4). The choice
     /// is a single synchronous UserDefaults read (`ModelSelection` loads it in
     /// `init`), so it is already known here — nothing has to wait for the
     /// database. A fresh install (Parakeet selected) warms exactly as before, and
@@ -2336,8 +2341,30 @@ final class AppController {
 
     // MARK: - Model manager (Settings → Models)
 
+    /// Fetch Parakeet Ultra beside the older v3 and switch over when it is
+    /// ready. Tracked apart from `modelStates` so dictation stays available.
+    func upgradeParakeet() {
+        guard parakeetUpgradeProgress == nil else { return }
+        parakeetUpgradeProgress = 0
+        Task { [parakeet, weak self] in
+            do {
+                try await parakeet.upgradeToUltra { fraction in
+                    Task { @MainActor in
+                        guard let self, self.parakeetUpgradeProgress != nil else { return }
+                        self.parakeetUpgradeProgress = fraction
+                    }
+                }
+            } catch {
+                self?.showNote("Couldn't download Parakeet Ultra. Still using the older version.")
+            }
+            self?.parakeetUpgradeProgress = nil
+            self?.refreshModelStates()
+        }
+    }
+
     /// Re-read on-disk model presence/size (skips models mid-download/prepare).
     func refreshModelStates() {
+        parakeetVariant = .preferred()
         for model in ManagedModel.allCases {
             // System-managed models (Apple Speech) aren't on disk here — their
             // install state comes from `AssetInventory` via refreshAppleSpeechState().
@@ -2433,6 +2460,10 @@ final class AppController {
             showNote("Can't delete the speech engine in use")
             return
         }
+        guard model != .parakeet || parakeetUpgradeProgress == nil else {
+            showNote("Parakeet Ultra is still downloading")
+            return
+        }
         // Deleting the deep-vocabulary model force-disables the feature (it can't
         // run without the model); do it before the confirm so the toggle and the
         // wired stage never outlive the files.
@@ -2454,7 +2485,13 @@ final class AppController {
             case .vad: break
             case .deepVocab: await deepVocabRescorer.unload()
             }
-            try? ModelPaths.removeFromDisk(at: model.directory)
+            if model == .parakeet {
+                for variant in ParakeetVariant.allCases {
+                    try? ModelPaths.removeFromDisk(at: variant.directory())
+                }
+            } else {
+                try? ModelPaths.removeFromDisk(at: model.directory)
+            }
             self?.refreshModelStates()
         }
     }

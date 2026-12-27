@@ -38,12 +38,9 @@ public enum ModelPaths {
 
     // MARK: - Per-engine model directories
 
-    /// FluidAudio Parakeet TDT v3 repo folder. FluidAudio's v3 `folderName`
-    /// strips the repo's `-coreml` suffix and resolves against the PARENT of
-    /// the base we pass, so the repo lands beside `Models`, not inside it
-    /// (verified on disk against 0.15.x downloads).
+    /// Repo folder of the Parakeet weights in use (see `ParakeetVariant`).
     public static var parakeetModelDir: URL {
-        appSupport.appendingPathComponent("parakeet-tdt-0.6b-v3", isDirectory: true)
+        ParakeetVariant.preferred().directory()
     }
 
     /// FluidAudio Parakeet CTC 110M repo folder — the deep-vocabulary rescorer's

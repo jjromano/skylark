@@ -242,7 +242,7 @@ cat <<'EOF'
        System Settings → Keyboard → Press 🌐 key to: Do Nothing
 
   3. On first dictation, Skylark downloads the local speech model
-     (~483 MB) in the background — progress shows in the menu bar.
+     (~610 MB) in the background — progress shows in the menu bar.
 
   4. Hold Fn to talk, release to paste. Double-tap Fn for hands-free.
      Esc cancels. Click the mic icon in the menu bar for Settings.

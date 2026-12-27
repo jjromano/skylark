@@ -32,11 +32,16 @@ public protocol LocalCleanupBackend: Sendable {
     /// under a caption reading "a fallback here means the selected model
     /// didn't [run]". The model had run fine; only the label was wrong.
     var engineID: String { get }
+    /// True for a model trained only to tidy a transcript: it ignores our
+    /// instructions, so it can neither translate nor honor Light cleanup.
+    var isTranscriptCleanerOnly: Bool { get }
 }
 
 public extension LocalCleanupBackend {
     /// Backends that predate per-engine provenance keep the old label.
     var engineID: String { "local" }
+
+    var isTranscriptCleanerOnly: Bool { false }
 
     /// Backends with nothing to load are always ready.
     func isReadyNow() async -> Bool { true }
@@ -126,6 +131,10 @@ public struct LocalCleaner: Cleaner {
         if let reason = await backend.unavailability() {
             throw CleanerError.unavailable(reason: reason)
         }
+        // Refusing hands the utterance to Apple Intelligence, which can do it.
+        if backend.isTranscriptCleanerOnly, context.translateTo != nil || context.intensity == .light {
+            throw CleanerError.unavailable(reason: "the selected cleanup model can't do this kind of cleanup")
+        }
 
         // Local tier uses the compact, few-shot prompt (cloud keeps the fuller
         // `instructions`); both share the same session-prewarm pattern.
@@ -198,6 +207,7 @@ public struct LocalCleaner: Cleaner {
                     fieldContext: context.fieldContext,
                     translated: false
                 )
+                try checkAddresses(cleaned, transcript: chunk)
                 parts.append((cleaned, chunk))
                 successfulChunkCount += 1
             } catch is CancellationError {
@@ -236,7 +246,7 @@ public struct LocalCleaner: Cleaner {
             maximumResponseTokens: maxTokens
         )
         await backend.prewarm(instructions: instructions)
-        return try CleanupHygiene.validate(
+        let cleaned = try CleanupHygiene.validate(
             raw,
             transcript: transcript,
             retentionFloor: Self.localRetentionFloor,
@@ -244,6 +254,26 @@ public struct LocalCleaner: Cleaner {
             fieldContext: context.fieldContext,
             translated: translated
         )
+        try checkAddresses(cleaned, transcript: transcript)
+        return cleaned
+    }
+
+    /// S1-mini respells unfamiliar names, which in a URL or email makes a link
+    /// that goes nowhere. It can't be told not to, so its addresses must be
+    /// spelled the way they were heard.
+    private func checkAddresses(_ cleaned: String, transcript: String) throws {
+        guard backend.isTranscriptCleanerOnly, !Self.keepsAddresses(cleaned, transcript: transcript) else { return }
+        throw CleanerError.unusableOutput
+    }
+
+    static func keepsAddresses(_ cleaned: String, transcript: String) -> Bool {
+        func letters(_ text: some StringProtocol) -> String {
+            text.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let heard = letters(SpokenAddresses.format(transcript))
+        return cleaned.split(whereSeparator: \.isWhitespace)
+            .filter { $0.contains("@") || ($0.contains("/") && $0.contains(".")) }
+            .allSatisfy { heard.contains(letters($0)) }
     }
 
     /// Reassemble cleaned chunks. Each chunk was cleaned in isolation, so the

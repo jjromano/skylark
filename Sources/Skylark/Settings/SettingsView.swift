@@ -796,8 +796,8 @@ private struct ModelsPane: View {
                 Text("Cleanup · on device")
             } footer: {
                 Text(controller.keepLocalCleanupLoaded
-                     ? "Qwen runs fully offline. The selected model loads when Skylark opens and stays in memory until you switch models or quit."
-                     : "Qwen runs fully offline. The selected model unloads after 5 minutes idle. When cold, cleanup uses Apple Intelligence immediately while Qwen loads for next time. If Fn is your dictation key, tap it once to warm Qwen without dictating.")
+                     ? "Downloaded models run fully offline. The selected model loads when Skylark opens and stays in memory until you switch models or quit."
+                     : "Downloaded models run fully offline. The selected model unloads after 5 minutes idle. When cold, cleanup uses Apple Intelligence immediately while the model loads for next time. If Fn is your dictation key, tap it once to load the model without dictating.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -851,14 +851,35 @@ private struct ModelRow: View {
                     Text(info.description).font(.caption).foregroundStyle(.secondary)
                     ScoreRow(info: info)
                 }
+                if canUpgrade {
+                    Text("Parakeet Ultra makes fewer mistakes at the same speed. It downloads in the background and then replaces this version.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
+            if canUpgrade {
+                if let progress = controller.parakeetUpgradeProgress {
+                    Text("\(Int((progress * 100).rounded()))%").font(.caption).foregroundStyle(.secondary)
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Upgrade (\(model.approxSize))") { controller.upgradeParakeet() }
+                }
+            }
             actions
         }
         .padding(.vertical, 2)
     }
 
+    /// An older Parakeet is installed and Ultra isn't.
+    private var canUpgrade: Bool {
+        guard model == .parakeet, case .ready = state else { return false }
+        return controller.parakeetVariant == .v3
+    }
+
     private var statusText: String {
+        if model == .parakeet, case let .ready(bytes) = state {
+            return "Ready · \(controller.parakeetVariant.label) · \(SettingsFormat.bytes(bytes))"
+        }
         switch state {
         case .notDownloaded:
             return "Not downloaded · \(model.approxSize)"
@@ -962,7 +983,7 @@ private struct AppleCleanupEngineRow: View {
     }
 }
 
-/// A Qwen GGUF row in "Cleanup · on device" — download/progress/cancel/delete
+/// A downloadable GGUF row in "Cleanup · on device" — download/progress/cancel/delete
 /// mirrors `ModelRow`. Selection happens in General → Cleanup, like every
 /// other model; this pane only describes, downloads and deletes.
 private struct QwenCleanupModelRow: View {
@@ -1022,9 +1043,9 @@ private struct QwenCleanupModelRow: View {
     }
 }
 
-/// Compact quality/latency/footprint table for the three local cleanup
+/// Compact quality/latency/footprint table for the local cleanup
 /// tiers, shown under the "Cleanup · on device" rows so a user can see why
-/// they might opt up to Qwen3 4B despite the bigger download. Numbers come
+/// they might download one. Numbers come
 /// from `ModelInfo.LocalCleanupComparison` (measured, not guessed).
 private struct LocalCleanupComparisonGrid: View {
     var body: some View {
@@ -1051,7 +1072,7 @@ private struct LocalCleanupComparisonGrid: View {
                     }
                 }
             }
-            Text("Accuracy is exact matches on Skylark's 29-case cleanup test set; speed is the average per cleanup. Apple Intelligence needs no download and is the default; Qwen3 4B is faster and more accurate but uses about 3 GB of memory while loaded.")
+            Text("Accuracy is exact matches on Skylark's 29-case cleanup test set; speed is the average per cleanup. Apple Intelligence needs no download and is the default; S1-mini is the fastest. Qwen3 4B is the most accurate but uses about 3 GB of memory while loaded.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

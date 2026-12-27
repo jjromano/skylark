@@ -42,6 +42,16 @@ public struct LocalCleanupModel: Sendable, Hashable, Identifiable {
     /// the `-Instruct-2507` releases, which have no thinking mode at all and
     /// whose chat template never contains a think block.
     public let suppressesThinking: Bool
+    /// What the model expects to be sent.
+    public let promptStyle: PromptStyle
+
+    public enum PromptStyle: Sendable, Hashable {
+        /// Skylark's shared local instructions, then the fenced transcript.
+        case skylark
+        /// S1-mini's fixed system prompt and control line. Any other wording
+        /// is outside its training and garbles the output (its model card).
+        case s1Mini
+    }
 
     public init(
         id: String,
@@ -52,6 +62,7 @@ public struct LocalCleanupModel: Sendable, Hashable, Identifiable {
         sha256: String? = nil,
         contextTokens: UInt32 = 4096,
         suppressesThinking: Bool,
+        promptStyle: PromptStyle = .skylark,
         directory: URL = ModelPaths.cleanupModels
     ) {
         self.id = id
@@ -63,6 +74,7 @@ public struct LocalCleanupModel: Sendable, Hashable, Identifiable {
         self.sha256 = sha256
         self.contextTokens = contextTokens
         self.suppressesThinking = suppressesThinking
+        self.promptStyle = promptStyle
     }
 
     /// Describe a GGUF that already exists at an arbitrary path — the escape
@@ -75,7 +87,8 @@ public struct LocalCleanupModel: Sendable, Hashable, Identifiable {
     public static func custom(
         fileURL: URL,
         contextTokens: UInt32 = 4096,
-        suppressesThinking: Bool = false
+        suppressesThinking: Bool = false,
+        promptStyle: PromptStyle = .skylark
     ) -> LocalCleanupModel {
         LocalCleanupModel(
             id: "custom:\(fileURL.lastPathComponent)",
@@ -87,6 +100,7 @@ public struct LocalCleanupModel: Sendable, Hashable, Identifiable {
             downloadBytes: 1,
             contextTokens: contextTokens,
             suppressesThinking: suppressesThinking,
+            promptStyle: promptStyle,
             directory: fileURL.deletingLastPathComponent()
         )
     }
@@ -104,6 +118,21 @@ public struct LocalCleanupModel: Sendable, Hashable, Identifiable {
     }
 
     // MARK: - Registry
+
+    /// Superwhisper's S1-mini, Q4_K_M (~484 MB): a Qwen3 0.6B trained only to
+    /// tidy English dictation. Apache-2.0 plus one term: it must always be
+    /// identified as "S1-mini" by "Superwhisper", so keep that in the label.
+    public static let s1Mini = LocalCleanupModel(
+        id: "s1-mini",
+        displayName: "S1-mini by Superwhisper",
+        fileName: "s1-mini-q4_k_m.gguf",
+        // Pinned revision (see `qwen3_1_7B`); the repo's main as of 2026-12-27.
+        remoteURL: URL(string: "https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/34add00a48a2e5d24e5a4ee5405a99620a3a240c/s1-mini-q4_k_m.gguf")!,
+        downloadBytes: 484_219_808,
+        sha256: "3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634",
+        suppressesThinking: true,
+        promptStyle: .s1Mini
+    )
 
     /// Qwen3 1.7B, Q4_K_M (~1.03 GB). The fast default for the local llama tier.
     /// Hybrid-reasoning model — thinking is suppressed (see `suppressesThinking`).
@@ -143,7 +172,7 @@ public struct LocalCleanupModel: Sendable, Hashable, Identifiable {
     )
 
     /// Every model the app offers, in menu order.
-    public static let all: [LocalCleanupModel] = [qwen3_1_7B, qwen3_4BInstruct]
+    public static let all: [LocalCleanupModel] = [s1Mini, qwen3_1_7B, qwen3_4BInstruct]
 
     /// Look up by persisted id.
     public static func model(id: String) -> LocalCleanupModel? {

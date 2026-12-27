@@ -2,7 +2,58 @@ import Foundation
 import FluidAudio
 import os
 
-/// Local Parakeet TDT v3 (int8) engine via FluidAudio. Batch path only for the
+/// Which Parakeet weights to run. Both share one architecture, tokenizer and
+/// decode path, so everything downstream (timings, vocabulary) is unaffected.
+public enum ParakeetVariant: String, Sendable, CaseIterable {
+    case v3
+    /// Moondream's post-training of v3. CC BY 4.0.
+    case ultra
+
+    var modelVersion: AsrModelVersion {
+        switch self {
+        case .v3: .v3
+        case .ultra: .ultra
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .v3: "Parakeet TDT v3"
+        case .ultra: "Parakeet Ultra"
+        }
+    }
+
+    /// Repo folder. FluidAudio's `folderName` strips the repo's `-coreml` suffix
+    /// and resolves against the PARENT of the base we pass, so the repo lands
+    /// beside `Models`, not inside it.
+    public func directory(modelsDirectory: URL = ModelPaths.models) -> URL {
+        let name = switch self {
+        case .v3: "parakeet-tdt-0.6b-v3"
+        case .ultra: "parakeet-ultra"
+        }
+        return modelsDirectory.deletingLastPathComponent()
+            .appendingPathComponent(name, isDirectory: true)
+    }
+
+    /// Every file the engine needs is on disk (not an interrupted download).
+    public func isInstalled(modelsDirectory: URL = ModelPaths.models) -> Bool {
+        AsrModels.modelsExist(
+            at: modelsDirectory, version: modelVersion)
+    }
+
+    /// The weights to run: Ultra, unless only v3 is on disk. An existing user
+    /// updating Skylark offline must keep a working engine, so v3 stays in use
+    /// until Ultra has been downloaded.
+    public static func preferred(modelsDirectory: URL = ModelPaths.models) -> ParakeetVariant {
+        preferred { $0.isInstalled(modelsDirectory: modelsDirectory) }
+    }
+
+    static func preferred(isInstalled: (ParakeetVariant) -> Bool) -> ParakeetVariant {
+        !isInstalled(.ultra) && isInstalled(.v3) ? .v3 : .ultra
+    }
+}
+
+/// Local Parakeet TDT (int8) engine via FluidAudio. Batch path only for the
 /// Phase 1 MVP: the whole clip is fed to `AsrManager.transcribe` on release
 /// (~140× real-time on ANE, comfortably inside the 300 ms bar). Models stay
 /// resident in the actor until `shutdown()`; `reset()` clears decoder state
@@ -18,6 +69,8 @@ public actor FluidAudioParakeet: Transcriber {
     static let silenceFloor: Float = 1e-4
 
     private let modelsDirectory: URL
+    /// Nil picks `ParakeetVariant.preferred` each time the models load.
+    private let fixedVariant: ParakeetVariant?
     private let progress: @Sendable (ModelPreparationState) -> Void
 
     /// Silence floor for the skip guard, tunable so whisper mode can accept
@@ -40,13 +93,16 @@ public actor FluidAudioParakeet: Transcriber {
     /// - Parameters:
     ///   - modelsDirectory: where to download/load the Parakeet repo. Defaults to
     ///     the shared Skylark models directory.
+    ///   - variant: which weights to load; nil uses the best one available.
     ///   - progress: preparation-state callback (menu-bar / HUD). Defaults to a
     ///     no-op for headless use (bench, tests).
     public init(
         modelsDirectory: URL = ModelPaths.models,
+        variant: ParakeetVariant? = nil,
         progress: @escaping @Sendable (ModelPreparationState) -> Void = { _ in }
     ) {
         self.modelsDirectory = modelsDirectory
+        self.fixedVariant = variant
         self.progress = progress
     }
 
@@ -78,8 +134,8 @@ public actor FluidAudioParakeet: Transcriber {
         progress(.checking)
         ModelPaths.ensureModelsDirectory()
 
-        let alreadyDownloaded = AsrModels.modelsExist(at: modelsDirectory)
-        if alreadyDownloaded {
+        let variant = fixedVariant ?? .preferred(modelsDirectory: modelsDirectory)
+        if variant.isInstalled(modelsDirectory: modelsDirectory) {
             progress(.loading)
         }
 
@@ -88,7 +144,7 @@ public actor FluidAudioParakeet: Transcriber {
         let report = progress
         let loaded = try await AsrModels.downloadAndLoad(
             to: modelsDirectory,
-            version: .v3,
+            version: variant.modelVersion,
             encoderPrecision: .int8,
             progressHandler: { p in
                 switch p.phase {
@@ -111,6 +167,27 @@ public actor FluidAudioParakeet: Transcriber {
         self.isReady = true
         progress(.ready)
         logger.info("Parakeet ready")
+    }
+
+    /// Download Ultra while v3 keeps transcribing, switch to it once it has
+    /// loaded, then delete v3. A failure at any point leaves v3 in use.
+    public func upgradeToUltra(progress: @escaping @Sendable (Double) -> Void) async throws {
+        let loaded = try await AsrModels.downloadAndLoad(
+            to: modelsDirectory,
+            version: .ultra,
+            progressHandler: { p in
+                if case .downloading = p.phase { progress(p.fractionCompleted) }
+            }
+        )
+        let upgraded = AsrManager(config: .default)
+        try await upgraded.loadModels(loaded)
+
+        // A load already under way may have picked v3; let it finish first.
+        try? await preparing?.value
+        // Not resident means another engine is selected: the files are enough.
+        if isReady { manager = upgraded }
+        try? ModelPaths.removeFromDisk(at: ParakeetVariant.v3.directory(modelsDirectory: modelsDirectory))
+        logger.info("Parakeet upgraded to Ultra")
     }
 
     /// Apply the whisper-mode tuning (currently just the silence floor for the

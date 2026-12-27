@@ -36,7 +36,7 @@ enum ModelInfo {
 
     static let onDevice: [AppController.ManagedModel: Entry] = [
         .parakeet: Entry(
-            "NVIDIA Parakeet on the Apple Neural Engine. Fast, English-first dictation (25 languages). Skylark's default.",
+            "Parakeet on the Apple Neural Engine: Moondream's Ultra tuning of NVIDIA's v3 (CC BY 4.0). Fast, English-first dictation (25 languages). Skylark's default.",
             primary: 4.5, secondary: 5
         ),
         .whisper: Entry(
@@ -63,13 +63,17 @@ enum ModelInfo {
         primary: 3.5, primaryLabel: "Quality", secondary: 3, secondaryLabel: "Speed"
     )
 
-    /// Downloadable Qwen3 GGUF models run locally through llama.cpp (keyed by
+    /// Downloadable GGUF models run locally through llama.cpp (keyed by
     /// `LocalCleanupModel.id`) — an alternative to Apple Intelligence that works
     /// on machines without Apple Intelligence enabled, or when you'd rather not
     /// use it.
     static let qwenLocal: [String: Entry] = [
+        "s1-mini": Entry(
+            "S1-mini by Superwhisper, a small model trained only to tidy English dictation. Runs fully offline, and is the fastest local option. Always uses its own style: it can't see your dictionary, modes or cleanup strength. Apple Intelligence handles Light cleanup and translation instead.",
+            primary: 4, primaryLabel: "Quality", secondary: 5, secondaryLabel: "Speed"
+        ),
         "qwen3-1.7b": Entry(
-            "Qwen3 1.7B, quantized (Q4_K_M) — small and fast, runs fully offline through llama.cpp. Fastest local option; a little less accurate than Apple Intelligence.",
+            "Qwen3 1.7B, quantized (Q4_K_M) — small and fast, runs fully offline through llama.cpp. The least accurate local option.",
             primary: 3, primaryLabel: "Quality", secondary: 4.5, secondaryLabel: "Speed"
         ),
         "qwen3-4b-instruct": Entry(
@@ -78,10 +82,11 @@ enum ModelInfo {
         ),
     ]
 
-    /// Measured comparison of the three local cleanup tiers on Skylark's
+    /// Measured comparison of the local cleanup tiers on Skylark's
     /// 29-case cleanup test set, for the small table in the Models pane.
     /// Measured 2026-08-31 / 2026-09-02 on an M3 MacBook Air (Apple
-    /// Intelligence) and an M4 Mac mini (Qwen3 1.7B / Qwen3 4B Instruct).
+    /// Intelligence) and, for the downloadable models, 2026-12-27 on an M4 Mac
+    /// mini. The corpus has grown since; these are the 29 cases all four ran.
     /// Re-measure and update these rows in one place when the corpus or
     /// models change; download sizes come from `LocalCleanupModel` itself
     /// rather than being restated here.
@@ -99,7 +104,8 @@ enum ModelInfo {
 
         static let rows: [Row] = [
             Row(name: "Apple Intelligence", exactMatches: 17, avgLatencySeconds: 1.2, downloadBytes: nil, residentMemoryGB: 0),
-            Row(name: "Qwen3 1.7B", exactMatches: 14, avgLatencySeconds: 0.3, downloadBytes: LocalCleanupModel.qwen3_1_7B.downloadBytes, residentMemoryGB: 1.5),
+            Row(name: "S1-mini", exactMatches: 22, avgLatencySeconds: 0.1, downloadBytes: LocalCleanupModel.s1Mini.downloadBytes, residentMemoryGB: 0.6),
+            Row(name: "Qwen3 1.7B", exactMatches: 13, avgLatencySeconds: 0.3, downloadBytes: LocalCleanupModel.qwen3_1_7B.downloadBytes, residentMemoryGB: 1.5),
             Row(name: "Qwen3 4B Instruct", exactMatches: 25, avgLatencySeconds: 0.5, downloadBytes: LocalCleanupModel.qwen3_4BInstruct.downloadBytes, residentMemoryGB: 3),
         ]
     }

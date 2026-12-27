@@ -136,17 +136,14 @@ public struct OpenRouterClient: Sendable {
         if let providerPin {
             body["provider"] = ["order": [providerPin], "allow_fallbacks": true]
         }
-        if let temperature {
+        if let temperature, Self.acceptsTemperature(model) {
             body["temperature"] = temperature
         }
         if let maxTokens {
             body["max_tokens"] = maxTokens
         }
-        if model.hasPrefix("openai/gpt-oss") {
-            // gpt-oss models are reasoning models; default effort inflates
-            // time-to-first-answer-token ~5x (4.88s vs 0.85s measured on Groq
-            // gpt-oss-120b). Force low effort for latency.
-            body["reasoning"] = ["effort": "low"]
+        if let effort = Self.reasoningEffort(model) {
+            body["reasoning"] = ["effort": effort]
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -162,6 +159,21 @@ public struct OpenRouterClient: Sendable {
             continuation.finish()
         }
     }
+
+    /// Models that reason before answering, and the least of it they allow.
+    /// Default effort inflates time-to-first-answer-token ~5x on gpt-oss (4.88s
+    /// vs 0.85s measured on Groq gpt-oss-120b), which can't turn it off.
+    static func reasoningEffort(_ model: String) -> String? {
+        if model.hasPrefix("openai/gpt-oss") { return "low" }
+        return rejectsTemperature.contains(where: model.hasPrefix) ? "none" : nil
+    }
+
+    static func acceptsTemperature(_ model: String) -> Bool {
+        !rejectsTemperature.contains(where: model.hasPrefix)
+    }
+
+    /// No `temperature` in OpenRouter's `supported_parameters` (2026-12-27).
+    private static let rejectsTemperature = ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5"]
 
     private func streamCompletion(_ request: URLRequest) async throws -> AsyncThrowingStream<String, Error> {
         let (bytes, response) = try await sendBytes(request)

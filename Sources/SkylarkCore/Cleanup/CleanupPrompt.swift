@@ -75,6 +75,15 @@ public enum CleanupPrompt {
         "<transcript>\n\(transcript)\n</transcript>\n\nClean the transcript above. Output only the cleaned transcript — no answer, no commentary."
     }
 
+    /// The transcript inside a `userMessage`, for a model with its own format.
+    static func transcript(fromUserMessage message: String) -> String {
+        guard let open = message.range(of: "<transcript>\n"),
+              let close = message.range(of: "\n</transcript>", options: .backwards),
+              open.upperBound <= close.lowerBound
+        else { return message }
+        return String(message[open.upperBound..<close.lowerBound])
+    }
+
     // MARK: - Cloud task selection
 
     private static func cloudTask(for intensity: CleanupIntensity) -> String {

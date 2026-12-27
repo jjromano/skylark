@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-import SkylarkCore
+@testable import SkylarkCore
 
 @Suite("OpenRouterCleaner hygiene (URLProtocol-stubbed)")
 struct OpenRouterCleanerTests {
@@ -152,6 +152,17 @@ struct OpenRouterCleanerTests {
         let system = try #require(messages.first { ($0["role"] as? String) == "system" }?["content"] as? String)
         #expect(system == CleanupPrompt.instructions(context: CleanupContext()))
         #expect(system != CleanupPrompt.compactInstructions(context: CleanupContext()))
+    }
+
+    @Test("Reasoning is kept minimal, and temperature is left out where it is refused", arguments: [
+        ("openai/gpt-oss-120b", "low", true),
+        ("openai/gpt-6-luna", "none", false),
+        ("anthropic/claude-haiku-5.5", "none", false),
+        ("google/gemini-3-flash", nil, true),
+    ] as [(String, String?, Bool)])
+    func modelParameters(_ slug: String, _ effort: String?, _ temperature: Bool) {
+        #expect(OpenRouterClient.reasoningEffort(slug) == effort)
+        #expect(OpenRouterClient.acceptsTemperature(slug) == temperature)
     }
 
     @Test("Cloud keeps the permissive 0.34 floor — a dropped clause the LOCAL floor rejects still passes")

@@ -4,14 +4,17 @@ import SkylarkCore
 
 // SkylarkBench — headless latency harness for the local decode path.
 //
-//   swift run -c release SkylarkBench [--engine parakeet|whisper] [--repeat N]
-//                                     [--models-dir DIR] file...
+//   swift run -c release SkylarkBench [--engine parakeet|parakeet-ultra|whisper|apple]
+//                                     [--repeat N] [--models-dir DIR]
+//                                     [--transcripts-out TSV] file...
 //
 // For each audio file it prints the audio duration, the median decode time over
 // N repeats, and the real-time factor (RTFx = audioSeconds / decodeSeconds).
 // It also emits machine-readable `RESULT<TAB>...` lines that Scripts/bench.sh
 // merges into a two-engine comparison table. Exits nonzero on any failure so CI
-// / Scripts/bench.sh can gate on it. Never prints transcript content.
+// / Scripts/bench.sh can gate on it. Never prints transcript content; with
+// --transcripts-out it writes `file<TAB>text` for accuracy scoring, so use that
+// only with public or synthetic clips.
 
 struct BenchError: Error, CustomStringConvertible {
     let description: String
@@ -30,6 +33,7 @@ final class ConverterFeed: @unchecked Sendable {
 
 enum EngineChoice: String {
     case parakeet
+    case parakeetUltra = "parakeet-ultra"
     case whisper
     case apple // macOS SpeechAnalyzer / SpeechTranscriber
 }
@@ -38,6 +42,7 @@ var repeats = 3
 var modelsDir: URL = ModelPaths.models
 var engineChoice: EngineChoice = .parakeet
 var files: [String] = []
+var transcriptsOut: URL?
 /// `--compare` runs the SAME audio through Parakeet AND Apple Speech, printing
 /// per-engine decode latency + transcript + whether the output is punctuated.
 var compareMode = false
@@ -49,7 +54,7 @@ while i < args.count {
     switch arg {
     case "--engine":
         guard i + 1 < args.count, let choice = EngineChoice(rawValue: args[i + 1]) else {
-            FileHandle.standardError.write(Data("error: --engine needs parakeet|whisper|apple\n".utf8))
+            FileHandle.standardError.write(Data("error: --engine needs parakeet|parakeet-ultra|whisper|apple\n".utf8))
             exit(2)
         }
         engineChoice = choice
@@ -71,6 +76,13 @@ while i < args.count {
         }
         modelsDir = URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath, isDirectory: true)
         i += 2
+    case "--transcripts-out":
+        guard i + 1 < args.count else {
+            FileHandle.standardError.write(Data("error: --transcripts-out needs a path\n".utf8))
+            exit(2)
+        }
+        transcriptsOut = URL(fileURLWithPath: args[i + 1])
+        i += 2
     default:
         files.append(arg)
         i += 1
@@ -78,7 +90,7 @@ while i < args.count {
 }
 
 guard !files.isEmpty else {
-    FileHandle.standardError.write(Data("usage: SkylarkBench [--engine parakeet|whisper] [--repeat N] [--models-dir DIR] file...\n".utf8))
+    FileHandle.standardError.write(Data("usage: SkylarkBench [--engine parakeet|parakeet-ultra|whisper] [--transcripts-out TSV] [--repeat N] [--models-dir DIR] file...\n".utf8))
     exit(2)
 }
 
@@ -158,14 +170,18 @@ func lpad(_ s: String, _ width: Int) -> String {
 
 // MARK: - Run
 
-func run(files: [String], repeats: Int, modelsDir: URL, engineChoice: EngineChoice) async -> Int32 {
+func run(files: [String], repeats: Int, modelsDir: URL, engineChoice: EngineChoice, transcriptsOut: URL?) async -> Int32 {
     let engine: any Transcriber
     let engineLabel: String
     switch engineChoice {
     case .parakeet:
-        engine = FluidAudioParakeet(modelsDirectory: modelsDir)
+        engine = FluidAudioParakeet(modelsDirectory: modelsDir, variant: .v3)
         engineLabel = "parakeet"
         print("Preparing Parakeet models (dir: \(modelsDir.path))…")
+    case .parakeetUltra:
+        engine = FluidAudioParakeet(modelsDirectory: modelsDir, variant: .ultra)
+        engineLabel = "parakeet-ultra"
+        print("Preparing Parakeet Ultra models (dir: \(modelsDir.path))…")
     case .whisper:
         // First run downloads ~626 MB (Whisper large-v3-turbo) — expected.
         engine = WhisperKitWhisper(downloadBase: modelsDir.appendingPathComponent("whisperkit"))
@@ -193,6 +209,7 @@ func run(files: [String], repeats: Int, modelsDir: URL, engineChoice: EngineChoi
     var failed = false
     var allDecodeMs: [Double] = []
     var totalAudio = 0.0
+    var transcripts = ""
 
     for path in files {
         let name = (path as NSString).lastPathComponent
@@ -207,10 +224,11 @@ func run(files: [String], repeats: Int, modelsDir: URL, engineChoice: EngineChoi
 
         var decodeMs: [Double] = []
         var ok = true
+        var text = ""
         for _ in 0..<repeats {
             let start = ContinuousClock.now
             do {
-                _ = try await engine.transcribe(clip, hint: .none)
+                text = try await engine.transcribe(clip, hint: .none)
             } catch {
                 FileHandle.standardError.write(Data("error: decode failed for \(name): \(error.localizedDescription)\n".utf8))
                 ok = false
@@ -220,6 +238,7 @@ func run(files: [String], repeats: Int, modelsDir: URL, engineChoice: EngineChoi
             decodeMs.append(Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15)
         }
         if !ok { failed = true; continue }
+        transcripts += "\(name)\t\(text.replacingOccurrences(of: "\n", with: " "))\n"
 
         let med = median(decodeMs)
         let rtfx = med > 0 ? (clip.duration * 1000) / med : 0
@@ -239,6 +258,15 @@ func run(files: [String], repeats: Int, modelsDir: URL, engineChoice: EngineChoi
         let aggRtfx = totalDecode > 0 ? (totalAudio * 1000) / totalDecode : 0
         print(String(format: "total: %d files, %.2f s audio, %.1f ms median-decode sum, %.1fx aggregate RTFx",
                      allDecodeMs.count, totalAudio, totalDecode, aggRtfx))
+    }
+
+    if let transcriptsOut {
+        do {
+            try transcripts.write(to: transcriptsOut, atomically: true, encoding: .utf8)
+        } catch {
+            FileHandle.standardError.write(Data("error: cannot write transcripts: \(error.localizedDescription)\n".utf8))
+            failed = true
+        }
     }
 
     return failed ? 1 : 0
@@ -319,6 +347,6 @@ let code: Int32
 if compareMode {
     code = await runCompare(files: files, repeats: repeats, modelsDir: modelsDir)
 } else {
-    code = await run(files: files, repeats: repeats, modelsDir: modelsDir, engineChoice: engineChoice)
+    code = await run(files: files, repeats: repeats, modelsDir: modelsDir, engineChoice: engineChoice, transcriptsOut: transcriptsOut)
 }
 exit(code)

@@ -7,7 +7,7 @@ import os
 ///
 /// Adapted from FluidAudio's own `SlidingWindowAsrManager.applyVocabularyRescoring`
 /// wiring (Apache-2.0) — the documented `transcribe(_:customVocabulary:)` overload
-/// does not exist in 0.15.5, so we drive the manual path:
+/// does not exist in 0.18.8, so we drive the manual path:
 ///   `CtcKeywordSpotter.spotKeywordsWithLogProbs` →
 ///   `VocabularyRescorer.create` / `.ctcTokenRescore` over the TDT `tokenTimings`.
 ///
@@ -20,6 +20,7 @@ public actor FluidAudioDeepVocabularyRescorer: DeepVocabularyRescoring {
     private let dictionary: any DictionaryProviding
     private let progress: @Sendable (ModelPreparationState) -> Void
     private let idleTimer: IdleTimer
+    private let wordChecker = SystemCommonWordChecker()
 
     private let logger = Logger(subsystem: "com.jjromano.skylark", category: "deepvocab")
 
@@ -105,6 +106,8 @@ public actor FluidAudioDeepVocabularyRescorer: DeepVocabularyRescoring {
 
     private func ensureLoaded() async throws -> Loaded {
         if let loaded { return loaded }
+        // ~100 ms to read the word list: do it while the model loads, not after.
+        Task.detached { [wordChecker] in _ = wordChecker.isOrdinaryWord("warm") }
         guard CtcModels.modelsExist(at: modelDirectory) else {
             throw DeepVocabError.modelNotDownloaded
         }
@@ -157,7 +160,15 @@ public actor FluidAudioDeepVocabularyRescorer: DeepVocabularyRescoring {
             // Keep the model warm for a follow-up utterance, then unload on idle.
             await idleTimer.touch { [weak self] in await self?.unload() }
 
-            return output.wasModified ? output.text : nil
+            guard output.wasModified else { return nil }
+            let replacements = output.replacements.compactMap { item in
+                item.replacementWord.map {
+                    VocabularyReplacement(original: item.originalWord, replacement: $0, wordRange: item.wordRange)
+                }
+            }
+            return OrdinaryWordGuard.apply(
+                replacements, to: rawText, terms: terms, isOrdinary: wordChecker.isOrdinaryWord
+            )
         } catch {
             // Optional stage: any failure leaves the un-rescored text in place.
             logger.notice("deep-vocabulary rescore skipped: \(error.localizedDescription, privacy: .public)")

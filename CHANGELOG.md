@@ -6,6 +6,21 @@ PATCH for fixes/polish. Every release bumps `CFBundleShortVersionString` in
 `Resources/Info.plist` — the version users see in Settings → Account, where
 **Check for Updates** tells them a newer build is on GitHub.
 
+## 1.4.0 - 2026-12-27
+
+- **New on-device speech model: Parakeet Ultra.** It made about 8% fewer errors
+  than the previous Parakeet in our read-speech tests, at the same speed. New
+  installs get it automatically. If you already have Parakeet, choose Upgrade in
+  Settings, Models (about 610 MB); you can keep dictating while it downloads.
+- **New on-device cleanup model: S1-mini by Superwhisper.** A 484 MB download
+  that tidies English dictation in about a tenth of a second. Get it in Settings,
+  Models, then pick it in General, Cleanup. Light cleanup and translation still
+  use Apple Intelligence.
+- **Dictionary words no longer replace ordinary words.** With deep vocabulary on
+  and a term like "Claude" in your dictionary, on-device speech could turn
+  "cloud" or "closed" into "Claude". A word that was heard as an everyday word is
+  now left alone, unless you listed it as a misspelling.
+
 ## 1.3.0 - 2026-12-27
 
 - **Your dictionary now helps cloud speech hear names correctly.** The correct
