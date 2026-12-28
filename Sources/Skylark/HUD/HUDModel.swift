@@ -60,7 +60,21 @@ final class HUDModel {
     /// there without SwiftUI.
     private(set) var learnedBanner: LearnedBanner?
 
-    /// Fired whenever `learnedBanner` changes, so `HUDBannerPanelController`
+    /// The "new model available" prompt or its outcome, shown in the same panel
+    /// whenever no learned-word banner needs it.
+    enum ModelNotice: Equatable {
+        case offer(ModelOffer)
+        case message(String)
+    }
+    private(set) var modelNotice: ModelNotice?
+    var hasBanner: Bool { learnedBanner != nil || modelNotice != nil }
+
+    func setModelNotice(_ notice: ModelNotice?) {
+        modelNotice = notice
+        onLearnedBannerChange?()
+    }
+
+    /// Fired whenever `learnedBanner` or `modelNotice` changes, so `HUDBannerPanelController`
     /// can grow/reposition/order its own panel in step.
     @ObservationIgnored var onLearnedBannerChange: (() -> Void)?
 

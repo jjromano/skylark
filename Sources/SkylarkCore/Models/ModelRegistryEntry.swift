@@ -37,6 +37,10 @@ public struct ModelRegistryEntry: Sendable, Equatable, Codable, Identifiable {
         // 2026-12-27. Groq stopped serving the 8B in August, leaving it slower
         // and weaker than gpt-oss-20b.
         .init(slug: "openai/gpt-oss-120b", label: "GPT-OSS 120B (Groq)", providerPin: "groq", kind: .cleanup, sort: 1),
+        // Added 2026-12-27 as options, not yet compared with the two above
+        // (Scripts/compare-cleanup.sh). Unpinned: several providers serve each.
+        .init(slug: "openai/gpt-6-luna", label: "GPT-6 Luna", providerPin: nil, kind: .cleanup, sort: 2),
+        .init(slug: "anthropic/claude-haiku-5.5", label: "Claude Haiku 5.5", providerPin: nil, kind: .cleanup, sort: 3),
         // Cloud STT. NOTE: `providerPin` is inert for every row here —
         // OpenRouter does NOT apply per-request routing controls (`order`,
         // `only`, `allow_fallbacks`, `sort`) on /api/v1/audio/transcriptions,

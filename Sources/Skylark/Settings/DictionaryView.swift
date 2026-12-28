@@ -42,7 +42,7 @@ struct DictionaryView: View {
             if let learnFromCorrections {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Learn words from your corrections", isOn: learnFromCorrections)
-                    Text("After a dictation, if you fix a word Skylark misheard, it asks whether to add the correction here. Works in apps where Skylark can read the text field, which leaves out most browsers, Slack and terminals. The check happens on this Mac, and nothing is saved unless you choose Add.")
+                    Text("After a dictation, if you fix a word Skylark misheard, it asks whether to add the correction here. Works in most apps, including browsers and Slack. Google Docs and terminals are not supported. The check happens on this Mac, and nothing is saved unless you choose Add.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

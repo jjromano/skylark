@@ -168,5 +168,13 @@ enum ModelInfo {
             primary: 4.5, primaryLabel: "Quality", secondary: 4, secondaryLabel: "Speed",
             costPerMonth: "≈ $0.02/mo"
         ),
+        "openai/gpt-6-luna": Entry(
+            "OpenAI's small GPT-6 model. New here and not yet tested for cleanup, so it has no scores.",
+            primary: nil, primaryLabel: "Quality", secondary: nil, secondaryLabel: "Speed"
+        ),
+        "anthropic/claude-haiku-5.5": Entry(
+            "Anthropic's small, fast Claude model. New here and not yet tested for cleanup, so it has no scores.",
+            primary: nil, primaryLabel: "Quality", secondary: nil, secondaryLabel: "Speed"
+        ),
     ]
 }

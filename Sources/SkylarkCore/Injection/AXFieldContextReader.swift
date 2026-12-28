@@ -25,8 +25,9 @@ public protocol FieldContextReading: Sendable {
 /// until a client sets `AXManualAccessibility` on the application, so the focused
 /// text field is invisible and every read came back empty. When a read finds no
 /// readable field, the reader asks the frontmost app to turn its tree on and
-/// retries briefly. Apps that don't implement the attribute reject the set and
-/// are left alone. All of this runs detached while the user speaks.
+/// retries briefly. Chrome rejects that attribute but builds its tree once a
+/// client reads the application's role. All of this runs detached while the user
+/// speaks.
 public final class AXFieldContextReader: FieldContextReading, @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.jjromano.skylark", category: "injection")
     /// Waits between retries after enabling an Electron app's tree, which it
@@ -72,13 +73,15 @@ public final class AXFieldContextReader: FieldContextReading, @unchecked Sendabl
     }
 
     /// Ask the frontmost app to build its Accessibility tree (Electron's
-    /// `AXManualAccessibility`). True only when the app accepted the attribute.
+    /// `AXManualAccessibility`, Chrome's role read). True when the app was asked.
     /// Only for the app the dictation started in, and never an excluded one:
     /// the user may have switched apps (say, to a password manager) mid-utterance.
     @MainActor
     private static func enableManualAccessibility(bundleID: String?) -> Bool {
         guard let app = AXTextReader.focusedApplication(), isDictationTarget(app, bundleID: bundleID) else { return false }
-        return AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+        AXTextReader.wakeTree(of: app)
+        _ = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        return true
     }
 
     /// True when the app that owns focus RIGHT NOW is the one captured at

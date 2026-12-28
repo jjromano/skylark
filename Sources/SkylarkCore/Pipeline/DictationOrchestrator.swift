@@ -472,12 +472,11 @@ public actor DictationOrchestrator {
         correctionSettled = handler
     }
 
-    /// Notify the app layer that an AX insertion settled, so it can start the
-    /// bounded correction watcher. Paste tokens carry no AX re-read signal and
-    /// are ignored. Cheap and non-blocking (the handler just schedules work).
+    /// Notify the app layer that an insertion settled, so it can start the
+    /// bounded correction watcher. Cheap and non-blocking (the handler just
+    /// schedules work).
     private func fireCorrectionSettled(_ token: InsertionToken, finalText: String) {
-        guard let correctionSettled, case .ax = token.method else { return }
-        correctionSettled(token, finalText)
+        correctionSettled?(token, finalText)
     }
 
     /// Consume hotkey events until the stream ends.
@@ -1095,8 +1094,7 @@ public actor DictationOrchestrator {
         }
 
         // Off the latency path now: let the app layer start the correction
-        // watcher for a synchronous AX-verified insertion. No-op unless the
-        // feature is wired and the insertion landed via AX.
+        // watcher. No-op unless the feature is wired.
         if let settledToken, let settledFinalText {
             fireCorrectionSettled(settledToken, finalText: settledFinalText)
         }

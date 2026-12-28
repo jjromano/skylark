@@ -1,5 +1,13 @@
 # Skylark privacy audit — Sources sweep
 
+*Updated 2026-12-27 for v1.5.0 (these two points only, not a full re-sweep).
+Learning from corrections now also reads browser and Slack-type fields: for up
+to 30 seconds after a dictation, only while that app and field stay in focus,
+never password fields or password managers, and only in memory. "Use on-screen
+context" now works in Chrome, so with a cloud cleanup model the text around the
+cursor there is sent to it, as in other apps. New preference key:
+`models.declinedOffers`.*
+
 *Re-verified 2026-08-31 against v0.19.1 (`7ac15c5`) during a full QA pass on the
 Mac mini. That pass found the network inventory below had gone stale by six
 releases: **`api.groq.com` and `api.github.com` were both missing**, and the
@@ -216,7 +224,7 @@ area:
 | Area | Keys | What's stored |
 |---|---|---|
 | Hotkey | `hotkey.keyboard`, `hotkey.mouse`, `hotkey.command`, `hotkey.cycleCleanup` | `HotkeyBinding.rawValue` — a stable persistence string for a key/chord (e.g. `"chord:cmd+opt"`, a function-key label), never a live keystroke or its typed content |
-| Models / engines | `modelSelection.cleanupSlug`, `modelSelection.sttChoice`, `localCleanupEngine` | Model slug / STT-engine / local-cleanup-engine identifiers (e.g. an OpenRouter slug, `"apple"`) |
+| Models / engines | `modelSelection.cleanupSlug`, `modelSelection.sttChoice`, `localCleanupEngine`, `models.declinedOffers` | Model slug / STT-engine / local-cleanup-engine identifiers (e.g. an OpenRouter slug, `"apple"`), and which model prompts the user turned down |
 | Cleanup behavior | `cleanupTierOverride`, `cleanup.intensity`, `cleanup.timeoutSeconds`, `cleanup.useOnScreenContext`, `vadClipTrimEnabled` | Tier-override string (`"auto"`/`"raw"`/…), an intensity enum's raw value, a timeout in seconds, and two booleans |
 | Dictionary toggles | `dictionary.autoLearn`, `dictionary.learnFromCorrections`, `dictionary.deepVocabMatching`, `dictionary.deepVocabMatching.v0122KillSwitch`, `dictionary.deepVocabMatching.v0123ReEnable` | Booleans only — none of these ever hold a dictionary term; the actual dictionary lives in GRDB (`SkylarkDatabase`), not `UserDefaults`. The two `v0122`/`v0123`-named keys are one-shot migration flags for the deep-vocabulary kill-switch history, not user data |
 | HUD | `hud.style`, `hud.showIdlePill` | A style enum's raw value and a boolean |

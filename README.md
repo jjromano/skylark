@@ -40,7 +40,7 @@ certificate, sign the app with it, install into `/Applications`, and launch.
 Update with:
 
 ```sh
-brew upgrade skylark && skylark-setup
+brew upgrade --fetch-HEAD skylark && skylark-setup
 ```
 
 There is no bottle and no cask, on purpose. Both mean downloading a prebuilt

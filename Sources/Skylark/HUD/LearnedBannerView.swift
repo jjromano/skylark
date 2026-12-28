@@ -2,8 +2,8 @@ import SkylarkCore
 import SwiftUI
 
 /// The compact capsule that asks "Add "word" to your dictionary?" after a
-/// correction, then confirms with an Undo. Shown just below the HUD pill. Hosted in its
-/// own `HUDBannerPanelController` panel (not merged into the pill's own
+/// correction, then confirms with an Undo. Also offers new models. Shown just
+/// below the HUD pill. Hosted in its own `HUDBannerPanelController` panel (not merged into the pill's own
 /// panel) so its window frame always stays snug to just this capsule — no
 /// dead transparent area around it for a stray click to land in and get
 /// swallowed instead of reaching the app underneath.
@@ -12,23 +12,50 @@ struct LearnedBannerView: View {
     var onUndo: () -> Void
     var onAccept: () -> Void
     var onDecline: () -> Void
+    var onModelOffer: (ModelOffer, _ accepted: Bool) -> Void
 
     var body: some View {
         if let banner = model.learnedBanner {
             capsule(for: banner)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .animation(.easeInOut(duration: 0.18), value: model.learnedBanner)
+        } else if let notice = model.modelNotice {
+            capsule(for: notice)
         }
     }
 
     @ViewBuilder
+    private func capsule(for notice: HUDModel.ModelNotice) -> some View {
+        styled {
+            switch notice {
+            case let .message(text):
+                label(text)
+            case let .offer(offer):
+                label(offer.prompt)
+                Button("Download") { onModelOffer(offer, true) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                Button("Not now") { onModelOffer(offer, false) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white.opacity(0.9))
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    @ViewBuilder
     private func capsule(for banner: LearnedBanner) -> some View {
-        HStack(spacing: 8) {
-            Text(banner.phase == .learned ? "✨ \(banner.text)" : banner.text)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
-                .lineLimit(1)
-                .fixedSize()
+        styled {
+            label(banner.phase == .learned ? "✨ \(banner.text)" : banner.text)
 
             if banner.phase == .suggested {
                 Button("Add", action: onAccept)
@@ -48,6 +75,10 @@ struct LearnedBannerView: View {
                     .foregroundStyle(.white)
             }
         }
+    }
+
+    private func styled(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: 8, content: content)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(

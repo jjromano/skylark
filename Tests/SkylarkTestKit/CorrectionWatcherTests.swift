@@ -1,7 +1,7 @@
 import ApplicationServices
 import Foundation
 import Testing
-import SkylarkCore
+@testable import SkylarkCore
 
 // MARK: - Test doubles
 
@@ -67,6 +67,107 @@ private func makeWatcher(
         schedule: schedule,
         maxPerUtterance: maxPerUtterance
     )
+}
+
+// MARK: - Pasted text (browsers, Slack)
+
+@Suite("Pasted text region")
+struct PastedRegionTests {
+    typealias Surroundings = PastedRegion.Surroundings
+
+    @Test("Follows an edit between existing text on both sides")
+    func editInPlace() {
+        let s = Surroundings(of: " push to gitub now", in: "Hi team, push to gitub now thanks", caret: 26)
+        #expect(s?.region(in: "Hi team, push to GitHub now thanks")?.trimmingCharacters(in: .whitespaces) == "push to GitHub now")
+    }
+
+    @Test("Paragraph breaks and invisible characters don't matter")
+    func whitespace() {
+        let s = Surroundings(of: "first line\nsecond gitub", in: "\u{200B}first line\n\nsecond\u{00A0}gitub\n", caret: nil)
+        #expect(s?.region(in: "first line\nsecond github") == "first line second github")
+    }
+
+    @Test("Repeated text resolves to the copy nearest the caret")
+    func nearestCaret() {
+        #expect(Surroundings(of: "yes", in: "yes and yes", caret: 3)?.before == "")
+        #expect(Surroundings(of: "yes", in: "yes and yes", caret: 11)?.before == "yes and ")
+    }
+
+    @Test("Missing text, or changed surroundings, give nothing")
+    func notFound() {
+        #expect(Surroundings(of: "hello", in: "", caret: nil) == nil)
+        #expect(Surroundings(of: "hello", in: "To: hello", caret: nil)?.region(in: "hello") == nil)
+    }
+}
+
+@Suite("Correction watcher on pasted text")
+struct PastedCorrectionWatcherTests {
+    private func learned(_ finalText: String, _ reads: [String?], common: Set<String> = []) async -> [String] {
+        let box = LearnBox()
+        let watcher = CorrectionWatcher(
+            reader: ScriptedReader(reads.map { $0.map(CorrectionReadback.text) ?? .invalid }),
+            clock: ImmediateClock(), dictionary: InMemoryDictionaryProvider(),
+            isCommonWord: { common.contains($0.lowercased()) }, learn: { await box.add($0) }
+        )
+        let element = AXUIElementCreateSystemWide()
+        let region = PastedRegion(element: element, pid: 0, surroundings: .init(of: finalText, in: finalText, caret: nil)!)
+        let token = InsertionToken(method: .paste, text: finalText, pasteUncertain: false)
+        await watcher.run(CorrectionWatch(token: token, finalText: finalText, anchorLocation: 0, pasted: region))
+        return await box.phrases()
+    }
+
+    @Test("A fix that stays put is offered once")
+    func settled() async {
+        #expect(await learned("push to gitub now", ["push to gitub now"] + Array(repeating: "push to GitHub now", count: 8)) == ["GitHub"])
+    }
+
+    @Test("Half-typed words are never offered")
+    func halfTyped() async {
+        #expect(await learned("push to gitub now", ["push to now", "push to Git now", "push to GitH now"]
+            + Array(repeating: "push to GitHub now", count: 4)) == ["GitHub"])
+    }
+
+    @Test("Sending right after the fix still offers it", arguments: [nil, "", "Message #general"])
+    func sent(afterwards: String?) async {
+        #expect(await learned("push to gitub now", ["push to GitHub now", "push to GitHub now", afterwards, afterwards, afterwards]) == ["GitHub"])
+    }
+
+    @Test("A brief unreadable moment doesn't end the watch")
+    func glitch() async {
+        #expect(await learned("push to gitub now", ["push to gitub now", nil, nil]
+            + Array(repeating: "push to GitHub now", count: 4)) == ["GitHub"])
+    }
+
+    @Test("Sending without a fix offers nothing")
+    func sentUnchanged() async {
+        #expect(await learned("gitub", ["gitub", "gitub", "Message", "Message", "Message", "Message"]).isEmpty)
+    }
+
+    @Test("Text typed after the fix, and sentence punctuation, stay out of the word")
+    func typedOn() async {
+        #expect(await learned("push it to gitub.", Array(repeating: "push it to GitHub. Then ping me", count: 4)) == ["GitHub"])
+        #expect(await learned("ask Sheela", Array(repeating: "ask Shiela today please", count: 4)) == ["Shiela"])
+    }
+
+    @Test("Swapping in an unrelated word is not a mishearing")
+    func unrelated() async {
+        #expect(await learned("ask Bob about it", Array(repeating: "ask Priya about it", count: 4)).isEmpty)
+    }
+}
+
+@Suite("New model offers")
+struct ModelOfferTests {
+    @Test("Silent when nothing is missing or it was turned down")
+    func silent() {
+        #expect(ModelOffer.pending(missing: [], declined: []).isEmpty)
+        #expect(ModelOffer.pending(missing: [.s1Mini], declined: ["s1-mini"]).isEmpty)
+    }
+
+    @Test("Speech first, and a no applies only to that model")
+    func order() {
+        #expect(ModelOffer.pending(missing: [.s1Mini, .parakeetUltra], declined: []) == [.parakeetUltra, .s1Mini])
+        #expect(ModelOffer.pending(missing: [.s1Mini, .parakeetUltra], declined: ["parakeet-ultra"]) == [.s1Mini])
+    }
 }
 
 // MARK: - Filter matrix

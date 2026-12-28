@@ -20,6 +20,43 @@ enum AXTextReader {
         return (focusedRef as! AXUIElement)
     }
 
+    /// The focused element of one app. Browsers and Electron apps build no
+    /// Accessibility tree until a client reads the application's role, and then
+    /// need about 100 ms, so the first call on such an app returns nil: retry.
+    /// The timeout bounds how long a hung app can hold the main actor.
+    @MainActor
+    static func focusedElement(pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        wakeTree(of: app)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &ref) == .success,
+              let ref
+        else { return nil }
+        let element = ref as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        return element
+    }
+
+    /// See `focusedElement(pid:)`. Harmless in apps whose tree is always built.
+    @MainActor
+    static func wakeTree(of app: AXUIElement) {
+        var role: CFTypeRef?
+        _ = AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role)
+    }
+
+    /// The element's whole text, or nil when unreadable or longer than `limit`
+    /// UTF-16 units (a terminal's scrollback, a long document).
+    @MainActor
+    static func value(of element: AXUIElement, limit: Int) -> String? {
+        if let count = numberOfCharacters(element), count > limit { return nil }
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &ref) == .success,
+              let text = ref as? String, utf16Count(text) <= limit
+        else { return nil }
+        return text
+    }
+
     /// The application that owns keyboard focus (the frontmost app).
     @MainActor
     static func focusedApplication() -> AXUIElement? {

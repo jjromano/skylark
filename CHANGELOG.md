@@ -6,6 +6,21 @@ PATCH for fixes/polish. Every release bumps `CFBundleShortVersionString` in
 `Resources/Info.plist` — the version users see in Settings → Account, where
 **Check for Updates** tells them a newer build is on GitHub.
 
+## 1.5.0 - 2026-12-27
+
+- **Skylark now learns your corrections in browsers, Slack and similar apps.**
+  Fix a misheard word after dictating and Skylark asks whether to add it, even
+  if you send the message moments later. Before, this only worked in apps like
+  Notes and Mail. Google Docs and terminals still aren't supported.
+- **Skylark tells you when a recommended model isn't on your Mac.** A small
+  prompt after launch offers Parakeet Ultra or S1-mini with Download and Not
+  now. It stays silent when you have them, and Not now is remembered.
+- **More cloud cleanup choices:** GPT-6 Luna and Claude Haiku 5.5. The default
+  hasn't changed.
+- **On-screen context works in Chrome.** If "Use on-screen context" is on, text
+  around your cursor in Chrome is now used for cleanup, as it already was in
+  other apps.
+
 ## 1.4.0 - 2026-12-27
 
 - **New on-device speech model: Parakeet Ultra.** It made about 8% fewer errors

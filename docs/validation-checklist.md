@@ -405,6 +405,12 @@ missed this class of bug.
 - [ ] History… shows your dictations; search works; copy works.
 - [ ] Edit an entry: fix a name it got wrong → dictionary chip offered →
       accept → dictate the name again → it's now correct (auto-learn loop).
+- [ ] In Slack and in a browser text box: dictate a sentence, correct one
+      misheard name, wait about 2 s → "Add … to your dictionary?" appears. Repeat
+      and send the message about 1 s after the fix → still offered.
+- [ ] On a Mac without Parakeet Ultra or S1-mini, launch and wait 5 s → one
+      prompt at a time, even with the pill hidden. Download works; "Not now"
+      doesn't return on the next launch. With both installed, no prompt.
 - [ ] Settings → History: enable audio retention → dictate → play button
       appears on the new entry and plays your audio. Delete the row → file
       gone. Disable retention (leave it OFF — the default).

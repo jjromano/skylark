@@ -132,7 +132,7 @@ cat <<EOF
   Then hold Fn, speak, and release.
 
   To update later:
-      brew upgrade skylark && skylark-setup
+      brew upgrade --fetch-HEAD skylark && skylark-setup
 
 ════════════════════════════════════════════════════════════════════════
 EOF

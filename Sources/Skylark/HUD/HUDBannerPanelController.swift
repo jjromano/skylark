@@ -28,12 +28,13 @@ final class HUDBannerPanelController {
 
     init(
         model: HUDModel, pillPanel: HUDPanelController, onUndo: @escaping () -> Void,
-        onAccept: @escaping () -> Void, onDecline: @escaping () -> Void
+        onAccept: @escaping () -> Void, onDecline: @escaping () -> Void,
+        onModelOffer: @escaping (ModelOffer, Bool) -> Void
     ) {
         self.model = model
         self.pillPanel = pillPanel
 
-        let view = LearnedBannerView(model: model, onUndo: onUndo, onAccept: onAccept, onDecline: onDecline)
+        let view = LearnedBannerView(model: model, onUndo: onUndo, onAccept: onAccept, onDecline: onDecline, onModelOffer: onModelOffer)
         hosting = NSHostingController(rootView: view)
         hosting.sizingOptions = [.preferredContentSize]
 
@@ -81,12 +82,12 @@ final class HUDBannerPanelController {
     }
 
     @objc private func reanchor() {
-        guard model.learnedBanner != nil else { return }
+        guard model.hasBanner else { return }
         reposition()
     }
 
     private func refresh() {
-        guard model.learnedBanner != nil else {
+        guard model.hasBanner else {
             panel.orderOut(nil)
             return
         }

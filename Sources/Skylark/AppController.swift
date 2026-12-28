@@ -952,8 +952,11 @@ final class AppController {
     @ObservationIgnored private lazy var hudBannerPanel = HUDBannerPanelController(
         model: hud, pillPanel: hudPanel, onUndo: { [weak self] in self?.hud.undoLearnedBanner() },
         onAccept: { [weak self] in self?.hud.acceptSuggestedWords() },
-        onDecline: { [weak self] in self?.hud.declineSuggestedWords() }
+        onDecline: { [weak self] in self?.hud.declineSuggestedWords() },
+        onModelOffer: { [weak self] in self?.answerModelOffer($0, accepted: $1) }
     )
+    @ObservationIgnored private var modelNoticeTask: Task<Void, Never>?
+    @ObservationIgnored private var acceptedModelOffers: Set<ModelOffer> = []
     @ObservationIgnored private var onboardingWindow: NSWindow?
     @ObservationIgnored private var settingsWindow: NSWindow?
     @ObservationIgnored private var started = false
@@ -1416,6 +1419,7 @@ final class AppController {
 
         if permissions.allGranted {
             applyHUDVisibility()
+            scheduleModelOffers()
         } else {
             showOnboarding()
         }
@@ -1694,17 +1698,110 @@ final class AppController {
         }
     }
 
-    /// An AX insertion settled. If auto-learn is on and the target is watchable
+    /// An insertion settled. If auto-learn is on and the target is watchable
     /// (still focused, not secure, not a password manager), start the bounded
     /// watcher. All the AX work happens here on the main actor, off the paste
     /// path (this runs after the pipeline finished the utterance).
     private func handleCorrectionSettled(token: InsertionToken, finalText: String) {
         guard learnFromCorrectionsEnabled else { return }
-        let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        guard let watch = correctionReader.makeWatch(token: token, finalText: finalText, bundleID: bundleID) else {
+        let app = NSWorkspace.shared.frontmostApplication
+        if case .paste = token.method {
+            guard let app else { return }
+            Task { [correctionReader, correctionWatcher] in
+                guard let watch = await correctionReader.makePastedWatch(token: token, finalText: finalText, app: app) else { return }
+                correctionWatcher?.start(watch)
+            }
+            return
+        }
+        guard let watch = correctionReader.makeWatch(token: token, finalText: finalText, bundleID: app?.bundleIdentifier) else {
             return
         }
         correctionWatcher?.start(watch)
+    }
+
+    // MARK: - New model prompt
+
+    private static let declinedModelOffersKey = "models.declinedOffers"
+    /// An unanswered prompt goes away after this, and returns at the next launch.
+    private static let modelOfferDuration = Duration.seconds(60)
+
+    /// Offer recommended models that aren't on this Mac, one at a time. Says
+    /// nothing when they're all installed or were turned down. Waits a little so
+    /// launch work settles first.
+    private func scheduleModelOffers() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            self?.showNextModelOffer()
+        }
+    }
+
+    private func showNextModelOffer() {
+        // Build the panel even when correction learning never did.
+        _ = hudBannerPanel
+        let declined = UserDefaults.standard.stringArray(forKey: Self.declinedModelOffersKey) ?? []
+        guard let offer = ModelOffer.pending(missing: missingModels(), declined: declined).first else {
+            hud.setModelNotice(nil)
+            return
+        }
+        showModelNotice(.offer(offer), for: Self.modelOfferDuration)
+    }
+
+    private func missingModels() -> Set<ModelOffer> {
+        var missing: Set<ModelOffer> = []
+        // Parakeet as the active engine with nothing on disk is a first install,
+        // which already downloads Ultra by itself.
+        let ultraInstalled = ParakeetVariant.ultra.isInstalled(modelsDirectory: ModelPaths.models)
+        let v3Installed = ParakeetVariant.v3.isInstalled(modelsDirectory: ModelPaths.models)
+        if !ultraInstalled, parakeetUpgradeProgress == nil, v3Installed || activeLocal != .localParakeet {
+            missing.insert(.parakeetUltra)
+        }
+        // S1-mini only tidies English.
+        if !LocalCleanupModel.s1Mini.isInstalled, Locale.current.language.languageCode == .english {
+            switch cleanupModelStates[LocalCleanupModel.s1Mini.id] {
+            case .preparing, .downloading: break
+            default: missing.insert(.s1Mini)
+            }
+        }
+        return missing
+    }
+
+    private func showModelNotice(_ notice: HUDModel.ModelNotice, for duration: Duration) {
+        hud.setModelNotice(notice)
+        modelNoticeTask?.cancel()
+        modelNoticeTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.hud.setModelNotice(nil)
+        }
+    }
+
+    private func answerModelOffer(_ offer: ModelOffer, accepted: Bool) {
+        modelNoticeTask?.cancel()
+        if accepted {
+            acceptedModelOffers.insert(offer)
+            switch offer {
+            case .parakeetUltra: upgradeParakeet()
+            case .s1Mini: downloadCleanupModel(.s1Mini)
+            }
+        } else {
+            let declined = UserDefaults.standard.stringArray(forKey: Self.declinedModelOffersKey) ?? []
+            UserDefaults.standard.set(declined + [offer.rawValue], forKey: Self.declinedModelOffersKey)
+        }
+        showNextModelOffer()
+    }
+
+    /// Report how a download the user started from the prompt ended. False when
+    /// it wasn't started there.
+    @discardableResult
+    private func finishModelOffer(_ offer: ModelOffer, succeeded: Bool) -> Bool {
+        guard acceptedModelOffers.remove(offer) != nil else { return false }
+        // Don't replace the other model's unanswered prompt.
+        if case .offer = hud.modelNotice {
+            showNote(succeeded ? offer.successNote : offer.failureNote)
+        } else {
+            showModelNotice(.message(succeeded ? offer.successNote : offer.failureNote), for: .seconds(8))
+        }
+        return true
     }
 
     // MARK: - HUD-driven actions
@@ -2347,6 +2444,7 @@ final class AppController {
         guard parakeetUpgradeProgress == nil else { return }
         parakeetUpgradeProgress = 0
         Task { [parakeet, weak self] in
+            var failed = false
             do {
                 try await parakeet.upgradeToUltra { fraction in
                     Task { @MainActor in
@@ -2355,10 +2453,13 @@ final class AppController {
                     }
                 }
             } catch {
-                self?.showNote("Couldn't download Parakeet Ultra. Still using the older version.")
+                failed = true
             }
             self?.parakeetUpgradeProgress = nil
             self?.refreshModelStates()
+            if self?.finishModelOffer(.parakeetUltra, succeeded: !failed) == false, failed {
+                self?.showNote("Couldn't download Parakeet Ultra. Still using the older version.")
+            }
         }
     }
 
@@ -2567,6 +2668,7 @@ final class AppController {
             cleanupModelStates[model.id] = .downloading(progress)
         case .ready:
             cleanupModelStates[model.id] = .ready(bytes: ModelPaths.installedSize(at: model.fileURL))
+            if model == .s1Mini { finishModelOffer(.s1Mini, succeeded: true) }
         case let .failed(message):
             // A failed download no longer implies "not downloaded": the installer
             // validates the new bytes while staged and leaves any previously
@@ -2574,6 +2676,7 @@ final class AppController {
             cleanupModelStates[model.id] = model.isInstalled
                 ? .ready(bytes: ModelPaths.installedSize(at: model.fileURL))
                 : .notDownloaded
+            if model == .s1Mini, finishModelOffer(.s1Mini, succeeded: false) { return }
             showNote("\(model.displayName) download failed: \(message)")
         }
     }
