@@ -21,6 +21,11 @@ struct LearnedBannerView: View {
                 .animation(.easeInOut(duration: 0.18), value: model.learnedBanner)
         } else if let notice = model.modelNotice {
             capsule(for: notice)
+        } else {
+            // Never empty: when the last banner closes, AppKit resizes this
+            // panel to its content, and empty content overflows the stack in
+            // layout and kills the app (the 1.5.0 launch crash).
+            Color.clear.frame(width: 10, height: 10)
         }
     }
 

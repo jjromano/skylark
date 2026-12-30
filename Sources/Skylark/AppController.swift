@@ -1736,13 +1736,13 @@ final class AppController {
     }
 
     private func showNextModelOffer() {
-        // Build the panel even when correction learning never did.
-        _ = hudBannerPanel
         let declined = UserDefaults.standard.stringArray(forKey: Self.declinedModelOffersKey) ?? []
         guard let offer = ModelOffer.pending(missing: missingModels(), declined: declined).first else {
-            hud.setModelNotice(nil)
+            if hud.modelNotice != nil { hud.setModelNotice(nil) }
             return
         }
+        // Build the panel even when correction learning never did.
+        _ = hudBannerPanel
         showModelNotice(.offer(offer), for: Self.modelOfferDuration)
     }
 

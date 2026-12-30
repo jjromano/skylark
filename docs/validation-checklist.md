@@ -484,6 +484,13 @@ only show up when you vary the STATE around the screen, not the screen itself.
       launch once the model finishes loading. A pill drawn inside another
       pill means two copies are running (see above).
 
+- [ ] **Prompts close without a crash.** Run with all permissions granted, once
+      with the pill Hidden and once Standard. Answer every model prompt, then
+      relaunch and leave one unanswered for 70 s, then answer an "add this
+      word?" prompt. Pass: Skylark stays in the menu bar each time and no new
+      `Skylark-*.ips` appears in `~/Library/Logs/DiagnosticReports`. (1.5.0
+      crashed when the last prompt closed.)
+
 ## Known intentional behaviors (don't file as bugs)
 
 - Paste-fallback apps wait up to 2 s for cleanup instead of replacing in
