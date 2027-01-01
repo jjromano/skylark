@@ -8,23 +8,24 @@ import SwiftUI
 /// dead transparent area around it for a stray click to land in and get
 /// swallowed instead of reaching the app underneath.
 struct LearnedBannerView: View {
-    @Bindable var model: HUDModel
+    /// Plain values, not the observed model: the panel measures this view right
+    /// after a change, and an observed change would not have reached it yet.
+    var learnedBanner: LearnedBanner?
+    var modelNotice: HUDModel.ModelNotice?
     var onUndo: () -> Void
     var onAccept: () -> Void
     var onDecline: () -> Void
     var onModelOffer: (ModelOffer, _ accepted: Bool) -> Void
 
     var body: some View {
-        if let banner = model.learnedBanner {
+        if let banner = learnedBanner {
             capsule(for: banner)
                 .transition(.move(edge: .top).combined(with: .opacity))
-                .animation(.easeInOut(duration: 0.18), value: model.learnedBanner)
-        } else if let notice = model.modelNotice {
+                .animation(.easeInOut(duration: 0.18), value: learnedBanner)
+        } else if let notice = modelNotice {
             capsule(for: notice)
         } else {
-            // Never empty: when the last banner closes, AppKit resizes this
-            // panel to its content, and empty content overflows the stack in
-            // layout and kills the app (the 1.5.0 launch crash).
+            // Never empty, so the hidden panel always has a size to lay out.
             Color.clear.frame(width: 10, height: 10)
         }
     }

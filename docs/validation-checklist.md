@@ -489,7 +489,9 @@ only show up when you vary the STATE around the screen, not the screen itself.
       relaunch and leave one unanswered for 70 s, then answer an "add this
       word?" prompt. Pass: Skylark stays in the menu bar each time and no new
       `Skylark-*.ips` appears in `~/Library/Logs/DiagnosticReports`. (1.5.0
-      crashed when the last prompt closed.)
+      crashed when the last prompt closed; 1.5.1 still crashed when one opened
+      on a Retina screen.) Must be run on a Retina screen. On the Mini, run
+      `Scripts/retina-display.m` (build line inside) to add a temporary one.
 
 ## Known intentional behaviors (don't file as bugs)
 

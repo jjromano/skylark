@@ -6,6 +6,12 @@ PATCH for fixes/polish. Every release bumps `CFBundleShortVersionString` in
 `Resources/Info.plist` — the version users see in Settings → Account, where
 **Check for Updates** tells them a newer build is on GitHub.
 
+## 1.5.2 - 2027-01-01
+
+- **Fixed: Skylark still quit a few seconds after launch on Retina screens.**
+  Showing the new model prompt crashed the app. 1.5.1 only fixed the prompt
+  closing. The "add this word?" prompt had the same problem and is fixed too.
+
 ## 1.5.1 - 2026-12-29
 
 - **Fixed: Skylark quit by itself soon after launch.** Closing the new model
